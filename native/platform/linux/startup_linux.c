@@ -33,6 +33,20 @@ static wchar_t *autostart_path(void)
     return file;
 }
 
+/// 开机启动要写一条长期有效的路径。AppImage 运行时把 $APPIMAGE 指向 .AppImage 文件本身，
+/// 而 /proc/self/exe 是 /tmp/.mount_XXXX 里的临时可执行文件，程序退出后就没了，
+/// 登录时再按它启动只会失败。所以有 $APPIMAGE 时优先用它。
+static wchar_t *startup_executable(void)
+{
+    const char *appimage = getenv("APPIMAGE");
+    if (appimage && *appimage)
+    {
+        wchar_t *path = wide_from_utf8(appimage, strlen(appimage));
+        if (path) return path;
+    }
+    return executable_path();
+}
+
 bool startup_set_enabled(bool enabled)
 {
     wchar_t *path = autostart_path();
@@ -45,7 +59,7 @@ bool startup_set_enabled(bool enabled)
         log_error(L"删除开机启动文件失败");
         return false;
     }
-    wchar_t *executable = executable_path();
+    wchar_t *executable = startup_executable();
     wchar_t *command = startup_build_command(executable);
     free(executable);
     WStr entry = {0};
