@@ -60,6 +60,7 @@ typedef struct Atoms
     xcb_atom_t action_copy, action_move;
     xcb_atom_t uri_list, image_png, image_jpeg, text_utf8, text_plain, utf8_string, text_html;
     xcb_atom_t data_property;
+    xcb_atom_t time_probe;              // 在自己窗口上改它，靠 PropertyNotify 拿服务器时间
     xcb_atom_t targets, net_wm_pid;
 } Atoms;
 
@@ -144,6 +145,7 @@ static void intern_atoms(void)
     atoms->utf8_string = intern("UTF8_STRING");
     atoms->text_html = intern("text/html");
     atoms->data_property = intern(DATA_PROPERTY);
+    atoms->time_probe = intern("DROPSHELF_TIME");
     atoms->targets = intern("TARGETS");
     atoms->net_wm_pid = intern("_NET_WM_PID");
 }
@@ -601,6 +603,8 @@ static void read_property_chunk(bool first)
 #define SOURCE_RECHECK_MICROSECONDS 200000
 /// 发过 XdndDrop 以后等 XdndFinished 的上限。
 #define SOURCE_FINISH_TIMEOUT_MICROSECONDS 3000000
+/// 拖动结束得比 XdndFinished 早时，分段送的数据还没送完，selection 至少再留这么久（有进展就顺延）。
+#define SERVED_RELEASE_GRACE_MICROSECONDS 5000000
 /// 自己送太久（看不到按键状态时会这样）就不再挂着。
 #define SOURCE_TIMEOUT_MICROSECONDS 30000000
 /// 放下以后隔多久送下一批：给接收方一点时间把上一批收完。
@@ -669,9 +673,27 @@ static struct
     int owner_retries;
 } source;
 
+/// 分段送数据（ICCCM 的 INCR）的状态：超过一块的数据一段段写进对方的属性，
+/// 拖动结束时可能还没送完，收尾要看它还在不在送。
+static struct
+{
+    bool active;
+    xcb_window_t requestor;
+    xcb_atom_t property, type;
+    char *data;
+    size_t length, offset;
+    gint64 last_activity;           // 最近一次写分段的时间
+    gint64 release_at;              // 拖动结束后还留着 selection 的期限
+    bool release_pending;           // 拖动结束了，但分段还没送完/刚送完，selection 晚点再交回
+} served;
+
 static void source_finish(bool dropped);
 static gboolean source_batch_start(gpointer data);
 static void served_clear(void);
+static bool served_active(void);
+static void served_finish_release(void);
+static void served_tick(gint64 now);
+static bool served_still_progressing(void);
 
 /// 排着队、主拖动放下后一批一批送出去的内容。
 typedef struct SourceBatch
@@ -821,13 +843,18 @@ void xdnd_source_set_payload(const char *const *paths, int count, const char *te
         log_info(L"X11 拖动源：上一次拖出还没收完，先收尾再准备这次的内容");
         source_finish(false);
     }
-    // 上一次拖出还留着 selection：新的一次要开始了，立刻收回来，别让旧数据再被取到。
+    // 上一次拖出还留着 selection（辅助提供数据，或者分段送还没收完）：新的一次要开始了，
+    // 立刻收回来，旧数据连同没送完的分段都作废。
     if (source.assist_clear_source)
     {
         g_source_remove(source.assist_clear_source);
         source.assist_clear_source = 0;
     }
-    if (source.assisting && bridge.connection)
+    bool selection_held = source.assisting || served.active || served.release_pending;
+    served_clear();
+    served.release_pending = false;
+    served.release_at = 0;
+    if (selection_held && bridge.connection && source.window)
         xcb_set_selection_owner(bridge.connection, XCB_ATOM_NONE, bridge.atoms.selection, XCB_CURRENT_TIME);
     source.assisting = false;
     source_batches_cancel(true);
@@ -1107,6 +1134,13 @@ static gboolean assist_clear(gpointer data)
     (void)data;
     source.assist_clear_source = 0;
     if (!source.assisting) return G_SOURCE_REMOVE;
+    // 数据还在一段段地送：再等一轮，别把最后几段截掉。对方一直不取的话，超过期限也会走下面。
+    if (served_still_progressing())
+    {
+        source.assist_clear_source = g_timeout_add(ASSIST_CLEAR_MICROSECONDS / 1000, assist_clear, NULL);
+        return G_SOURCE_REMOVE;
+    }
+    served_clear();
     source.assisting = false;
     if (bridge.connection && source.window && bridge.atoms.selection)
     {
@@ -1193,6 +1227,19 @@ static bool source_root_position(int *root_x, int *root_y)
     return true;
 }
 
+/// X 没有“现在几点”的请求：改一下自己窗口上的属性，服务器会回一个带时间的 PropertyNotify。
+/// XdndPosition / XdndDrop 的时间戳要真实的时间，0（CurrentTime）有的接收方不认。
+static void source_request_time(void)
+{
+    if (!bridge.connection || !source.window || !bridge.atoms.time_probe) return;
+    // 每次换一个值，确保属性真的变了、服务器一定会发 PropertyNotify。
+    static uint32_t probe_value;
+    uint32_t value = ++probe_value;
+    xcb_change_property(bridge.connection, XCB_PROP_MODE_REPLACE, source.window, bridge.atoms.time_probe, XCB_ATOM_INTEGER,
+        32, 1, &value);
+    xcb_flush(bridge.connection);
+}
+
 static void source_send_position(void)
 {
     if (!source.active || !source.entered) return;
@@ -1211,7 +1258,8 @@ static void source_send_position(void)
     uint32_t data[5];
     memset(data, 0, sizeof data);
     data[0] = source.window;
-    data[2] = ((uint32_t)root_x << 16) | ((uint32_t)root_y & 0xffff);
+    // 根坐标按 16 位打包；负坐标（多屏在左/上时会出现）只取低 16 位。
+    data[2] = (((uint32_t)root_x & 0xffff) << 16) | ((uint32_t)root_y & 0xffff);
     data[3] = source.time;
     data[4] = source.proposed;
     send_message(source.entered, bridge.atoms.position, data);
@@ -1243,8 +1291,11 @@ static bool source_start(void)
     source.waiting_finish = false;
     source.have_point = false;
     source.owner_retries = 0;
+    source.time = XCB_CURRENT_TIME;
     source.started_at = g_get_monotonic_time();
     source.checked_at = source.started_at;
+    // 第一个位置可能还带着 0（时间戳的回复还没到），下一拍会补一次带真实时间的。
+    source_request_time();
     source_send_enter(source.target);
     source_send_position();
     log_info(L"X11 拖动源：接管这次拖出，目标窗口 0x%x（pid %d，%dx%d）", (unsigned)source.target, source.target_pid,
@@ -1308,7 +1359,8 @@ static void source_finish(bool dropped)
     {
         if (!dropped) source_send_leave();
         // 松手以后对方可能还在读数据，等它回过 XdndFinished（或者等够了）再把 selection 交回去。
-        if (source.window && bridge.atoms.selection)
+        // 正在分段送的数据没送完时更不能现在交：selection 一放手，后面几段就写不出去了。
+        if (!served_active() && source.window && bridge.atoms.selection)
             xcb_set_selection_owner(bridge.connection, XCB_ATOM_NONE, bridge.atoms.selection, XCB_CURRENT_TIME);
         xcb_flush(bridge.connection);
     }
@@ -1327,6 +1379,8 @@ static void source_finish(bool dropped)
     source.drop_types = 0;
     if (next)
     {
+        // 分段还没送完的话也一样先留着；下一批开始时由 source_batch_start 接着用这次拖出的所有权。
+        served_finish_release();
         log_info(L"X11 拖动源：还有 %u 批，%d 毫秒后接着送下一批", g_queue_get_length(&batches), BATCH_DELAY_MILLISECONDS);
         source.batch_timer = g_timeout_add(BATCH_DELAY_MILLISECONDS, source_batch_start, NULL);
         return;
@@ -1336,7 +1390,8 @@ static void source_finish(bool dropped)
     // 这次拖出到这里就算结束了：内容不能留到下一次拖动（否则下一次会把旧内容发出去）。
     source_clear_payload();
     source.move_allowed = false;
-    served_clear();
+    // 分段还没送完就留一会儿 selection（served.data 是副本，清掉 payload 不影响它）。
+    served_finish_release();
     ui_drag_taken_over_finished(batch_result(action));
 }
 
@@ -1405,6 +1460,7 @@ static gboolean source_batch_start(gpointer data)
         source_finish(false);
         return G_SOURCE_REMOVE;
     }
+    source_request_time();
     source_send_enter(source.target);
     source_send_position();
     log_info(L"X11 拖动源：自动再送一批（%ls，还有 %u 批）到窗口 0x%x", source.uri_list ? L"文件" : L"文字",
@@ -1469,15 +1525,6 @@ static void source_send_notify(xcb_selection_request_event_t *request, xcb_atom_
 
 #define INCR_CHUNK_SIZE ((size_t)128 * 1024)
 
-static struct
-{
-    bool active;
-    xcb_window_t requestor;
-    xcb_atom_t property, type;
-    char *data;
-    size_t length, offset;
-} served;
-
 static void served_clear(void)
 {
     if (!served.active) return;
@@ -1487,10 +1534,54 @@ static void served_clear(void)
     served.length = served.offset = 0;
 }
 
+static bool served_active(void)
+{
+    return served.active;
+}
+
+/// 拖动结束时如果数据还在分段送，先别清 selection：一放手，后面的段就再也写不出去了，
+/// 对方只会拿到被截断的内容。等它送完（或者一直没有进展）再交回。
+static void served_finish_release(void)
+{
+    if (!served.active) return;
+    served.release_pending = true;
+    served.release_at = g_get_monotonic_time() + SERVED_RELEASE_GRACE_MICROSECONDS;
+    log_info(L"X11 拖动源：还有数据在分段送，selection 先留着");
+}
+
+/// 对方还在接着取分段（最近有进展），别急着收。
+static bool served_still_progressing(void)
+{
+    return served.active && g_get_monotonic_time() - served.last_activity < SERVED_RELEASE_GRACE_MICROSECONDS;
+}
+
+/// 拖动收尾以后由轮询检查：送完了、或者太久没有进展，就把 selection 交回去。
+static void served_tick(gint64 now)
+{
+    if (!served.release_pending || now < served.release_at || !bridge.connection) return;
+    // 又开始新的一次拖出（或者分批）了：这次拖出自己会管 selection。
+    if (source.active || source.starting || source.assisting || source.batch_timer || source.batching) return;
+    served.release_pending = false;
+    if (served.active) log_info(L"X11 拖动源：分段送数据太久没有进展，收掉");
+    served_clear();
+    if (!source.window || !bridge.atoms.selection) return;
+    // 这期间可能已经有别的程序接管了 selection，别把别人的也清掉。
+    xcb_get_selection_owner_reply_t *reply =
+        xcb_get_selection_owner_reply(bridge.connection, xcb_get_selection_owner(bridge.connection, bridge.atoms.selection), NULL);
+    bool ours = reply && reply->owner == source.window;
+    free(reply);
+    if (!ours) return;
+    xcb_set_selection_owner(bridge.connection, XCB_ATOM_NONE, bridge.atoms.selection, XCB_CURRENT_TIME);
+    xcb_flush(bridge.connection);
+    log_info(L"X11 拖动源：交回拖动的数据 selection");
+}
+
 /// 写下一块；对方删掉属性以后才写（见 handle_property_notify）。
 static void served_step(void)
 {
     if (!served.active || !bridge.connection) return;
+    served.last_activity = g_get_monotonic_time();
+    if (served.release_pending) served.release_at = served.last_activity + SERVED_RELEASE_GRACE_MICROSECONDS;
     size_t remaining = served.length - served.offset;
     if (remaining == 0)
     {
@@ -1521,6 +1612,8 @@ static void served_begin(xcb_selection_request_event_t *request, xcb_atom_t prop
     if (length > 0) memcpy(served.data, data, length);
     served.length = length;
     served.offset = 0;
+    served.last_activity = g_get_monotonic_time();
+    if (served.release_pending) served.release_at = served.last_activity + SERVED_RELEASE_GRACE_MICROSECONDS;
     // 对方删掉属性时要收到通知，才知道可以写下一段。事件掩码是每个客户端各算各的，不影响对方自己选的。
     uint32_t mask = XCB_EVENT_MASK_PROPERTY_CHANGE;
     xcb_change_window_attributes(bridge.connection, request->requestor, XCB_CW_EVENT_MASK, &mask);
@@ -1596,6 +1689,8 @@ static void source_serve_selection(xcb_selection_request_event_t *request)
         source_send_notify(request, XCB_ATOM_NONE);
         return;
     }
+    // 拖动已经收尾、selection 只是留着让对方取完数据：还在取就再留一会儿。
+    if (served.release_pending) served.release_at = g_get_monotonic_time() + SERVED_RELEASE_GRACE_MICROSECONDS;
     // 发出 XdndDrop 以后才来要的格式才是对方真的在取：记下来，出问题时从日志里能看出它取了什么。
     if (source.waiting_finish)
     {
@@ -1928,6 +2023,17 @@ static void handle_selection_notify(xcb_selection_notify_event_t *event)
 
 static void handle_property_notify(xcb_property_notify_event_t *event)
 {
+    // 服务器时间到了（source_request_time 的回复）：后面发的 XdndPosition / XdndDrop 用它。
+    if (source.window && event->window == source.window && event->atom == bridge.atoms.time_probe)
+    {
+        if (event->time != XCB_CURRENT_TIME)
+        {
+            source.time = event->time;
+            // 让下一拍重新发一次位置，把新时间带给接收方。
+            if (source.active) source.have_point = false;
+        }
+        return;
+    }
     // 我们当拖动源、分段送数据：对方把属性删掉了，就该接着写下一段。
     if (served.active && event->window == served.requestor && event->atom == served.property
         && event->state == XCB_PROPERTY_DELETE)
@@ -2005,12 +2111,14 @@ static gboolean poll_tick(gpointer data)
 {
     (void)data;
     if (!bridge.connection || !bridge.window) return G_SOURCE_CONTINUE;
+    gint64 now = g_get_monotonic_time();
+    // 拖动源已经收尾、但还有分段数据没送完：时间到了再把 selection 交回去。
+    served_tick(now);
     if (!probe_active && !sinks && !drag_active && !xdnd_source_active())
     {
         if (bridge.mapped) hide_window();
         return G_SOURCE_CONTINUE;
     }
-    gint64 now = g_get_monotonic_time();
     POINT cursor = {0};
     bool have_cursor = GetCursorPos(&cursor);
     // 自己当拖动源的时候，位置、换窗口、松手都靠这一拍盯着。
@@ -2152,6 +2260,8 @@ void xdnd_stop(void)
     source.batch_report = 0;
     batches_failed = false;
     served_clear();
+    served.release_pending = false;
+    served.release_at = 0;
     source.target = 0;
     source.entered = 0;
     source.waiting_finish = false;
