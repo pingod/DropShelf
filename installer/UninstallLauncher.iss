@@ -1,10 +1,10 @@
 ﻿#define AppName "DropShelf"
-#define AppVersion "3.1.16"
+#define AppVersion "3.1.17"
 
 [Setup]
 AppName={#AppName} 卸载程序
 AppVersion={#AppVersion}
-VersionInfoVersion=3.1.16.0
+VersionInfoVersion=3.1.17.0
 VersionInfoDescription=卸载 {#AppName}
 DefaultDirName={tmp}
 CreateAppDir=no

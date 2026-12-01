@@ -91,11 +91,9 @@ bool clipboard_set_files(const StrList *paths)
     GdkContentProvider *text_provider = NULL;
     if (text && text_length > 0) text_provider = gdk_content_provider_new_typed(G_TYPE_STRING, text);
     if (text_provider) providers[count++] = text_provider;
+    // gdk_content_provider_new_union 接管（transfer full）传进去的每个 provider，
+    // 之后不能再自己 unref，否则剪贴板用到时已经是释放过的内存。
     GdkContentProvider *provider = count > 1 ? gdk_content_provider_new_union(providers, (gsize)count) : providers[0];
-    if (count > 1)
-    {
-        for (int index = 0; index < count; index++) g_object_unref(providers[index]);
-    }
     gdk_clipboard_set_content(clipboard, provider);
     g_object_unref(provider);
     free(text);
