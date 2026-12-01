@@ -138,6 +138,17 @@ static LanguagePack **available_packs;
 static int available_count;
 static Listener *listeners;
 static int listener_count;
+// 后台线程（复制、压缩、拖入读取）会调 tr/trf，可能还拿着旧的语言包。
+// 重载时不能立刻 free，先退休到一边，避免读已释放的哈希表。
+static LanguagePack **retired_packs;
+static int retired_count;
+
+static void retire_pack(LanguagePack *pack)
+{
+    if (!pack) return;
+    retired_packs = xrealloc(retired_packs, (size_t)(retired_count + 1) * sizeof(LanguagePack *));
+    retired_packs[retired_count++] = pack;
+}
 
 unsigned language_generation(void)
 {
@@ -239,7 +250,9 @@ static void load_packs_from(const wchar_t *directory)
             if (_wcsicmp(available_packs[index]->id, pack->id) == 0) existing = index;
         if (existing >= 0)
         {
-            language_pack_free(available_packs[existing]);
+            // 正在用的那个包可能还有后台线程在读，之后统一释放；没在用的直接放掉。
+            if (available_packs[existing] == current_pack) retire_pack(available_packs[existing]);
+            else language_pack_free(available_packs[existing]);
             available_packs[existing] = pack;
         }
         else
@@ -254,8 +267,14 @@ static void load_packs_from(const wchar_t *directory)
 void language_packs_reload(const wchar_t *user_directory)
 {
     if (current_pack) generation++;
+    // 后台线程只会用 current_pack；只留这一份等它们用完，其余语言包没人引用，直接释放。
+    LanguagePack *in_use = current_pack;
     current_pack = NULL;
-    for (int index = 0; index < available_count; index++) language_pack_free(available_packs[index]);
+    for (int index = 0; index < available_count; index++)
+    {
+        if (available_packs[index] == in_use) retire_pack(available_packs[index]);
+        else language_pack_free(available_packs[index]);
+    }
     free(available_packs);
     available_packs = NULL;
     available_count = 0;
@@ -267,6 +286,19 @@ void language_packs_reload(const wchar_t *user_directory)
     free(bundled);
     free(base);
     if (available_count > 1) qsort(available_packs, (size_t)available_count, sizeof(LanguagePack *), compare_pack_names);
+}
+
+void language_packs_shutdown(void)
+{
+    current_pack = NULL;
+    for (int index = 0; index < available_count; index++) language_pack_free(available_packs[index]);
+    free(available_packs);
+    available_packs = NULL;
+    available_count = 0;
+    for (int index = 0; index < retired_count; index++) language_pack_free(retired_packs[index]);
+    free(retired_packs);
+    retired_packs = NULL;
+    retired_count = 0;
 }
 
 int language_packs_count(void)

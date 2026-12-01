@@ -397,7 +397,8 @@ static void on_browse_folder(void *context)
     (void)context;
     wchar_t *current = wcs_trim_dup(ui_textbox_text(E.folder));
     wchar_t *folder = file_dialog_folder(ui_window_handle(M->window), S(STR_ChooseTargetFolder), path_is_directory(current) ? current : NULL);
-    if (folder)
+    // 文件对话框是独立窗口，等的这段时间里主窗口可能已经关掉、编辑器元素也销毁了。
+    if (folder && E.folder)
     {
         ui_textbox_set_text(E.folder, folder);
         editor_refresh();
@@ -412,7 +413,7 @@ static void on_browse_program(void *context)
     wchar_t *current = trimmed_program();
     wchar_t *directory = path_exists(current) ? path_directory(current) : NULL;
     wchar_t *program = file_dialog_open(ui_window_handle(M->window), S(STR_ChooseProgram), S(STR_ProgramFilter), directory);
-    if (program)
+    if (program && E.program)
     {
         ui_textbox_set_text(E.program, program);
         editor_refresh();

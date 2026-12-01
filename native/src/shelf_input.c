@@ -1829,7 +1829,11 @@ static GdkContentProvider *drag_image_provider(const char *path)
         g_free(contents);
         return NULL;
     }
-    return gdk_content_provider_new_for_bytes(mime, g_bytes_new_take(contents, length));
+    GBytes *bytes = g_bytes_new_take(contents, length);
+    GdkContentProvider *provider = gdk_content_provider_new_for_bytes(mime, bytes);
+    // new_for_bytes 只借用（transfer none），创建者仍持有自己这份引用。
+    g_bytes_unref(bytes);
+    return provider;
 }
 
 static GdkContentProvider *linux_drag_prepare(UiWindow *window, void *context, double x, double y, GdkDragAction *actions, void **data)
@@ -1961,7 +1965,9 @@ static GdkContentProvider *linux_drag_prepare(UiWindow *window, void *context, d
                 }
                 gsize length = plain->len;
                 char *text = g_string_free(plain, FALSE);
-                parts[part_count++] = gdk_content_provider_new_for_bytes("text/plain", g_bytes_new_take(text, length));
+                GBytes *bytes = g_bytes_new_take(text, length);
+                parts[part_count++] = gdk_content_provider_new_for_bytes("text/plain", bytes);
+                g_bytes_unref(bytes);
             }
             // union 直接接管传进去的 provider，别再 unref：实测它不额外持有引用，
             // 掉到零就没了，拖动时再去用就是访问已释放的内存。
@@ -2045,6 +2051,7 @@ static GdkContentProvider *linux_drag_prepare(UiWindow *window, void *context, d
         free(dragged);
         shelf->dragging_out = false;
         model->dragging_out = false;
+        for (int index = 0; index < count; index++) shelf_item_release(items[index]);
         free(items);
         return NULL;
     }
@@ -2058,6 +2065,7 @@ static GdkContentProvider *linux_drag_prepare(UiWindow *window, void *context, d
     shelf_dim_dragged(shelf, items, count);
     // 从列表里只拖出一部分时，下边伸出“新置物架”，放上去就拆成一个新的置物架。
     if (model->expanded && count < model->count) split_pad_show_for(shelf);
+    for (int index = 0; index < count; index++) shelf_item_release(items[index]);
     free(items);
     return provider;
 }

@@ -579,7 +579,17 @@ void ui_slider_set_read_only(UiElement *element, bool read_only)
 #define TEXTBOX_PADDING_RIGHT 10.0f
 #define CARET_BLINK 0.53
 
-typedef struct UiTextbox
+typedef struct UiTextbox UiTextbox;
+
+/// 读剪贴板期间会跑嵌套主循环，期间窗口可能被关掉、输入框被销毁。
+/// 用一块独立的小对象跟踪输入框还在不在，读完之后再决定要不要写入。
+typedef struct TextboxPaste
+{
+    int refs;
+    UiTextbox *box;             // 输入框销毁后置 NULL
+} TextboxPaste;
+
+struct UiTextbox
 {
     UiElement base;
     WStr text;
@@ -592,7 +602,20 @@ typedef struct UiTextbox
     UiTextHandler changed;
     UiClickHandler submitted;
     void *context;
-} UiTextbox;
+    TextboxPaste *paste;
+};
+
+static TextboxPaste *paste_ref(TextboxPaste *paste)
+{
+    if (paste) paste->refs++;
+    return paste;
+}
+
+static void paste_unref(TextboxPaste *paste)
+{
+    if (!paste || --paste->refs > 0) return;
+    free(paste);
+}
 
 static const GfxTextStyle textbox_style = { GFX_FONT_TEXT, 14, 400, false, false, GFX_ALIGN_START, GFX_ALIGN_CENTER };
 
@@ -760,10 +783,13 @@ static void textbox_copy(UiTextbox *box)
     free(selected);
 }
 
-static void textbox_paste(UiTextbox *box)
+/// 返回输入框是否还在：读剪贴板时跑了嵌套主循环，窗口可能已经把它销毁。
+static bool textbox_paste(UiTextbox *box)
 {
+    TextboxPaste *paste = paste_ref(box->paste);
     wchar_t *text = clipboard_get_text();
-    if (text)
+    bool alive = paste && paste->box;
+    if (text && alive)
     {
         // 只取第一行，换行和制表符不进单行输入框。
         size_t length = 0;
@@ -771,10 +797,12 @@ static void textbox_paste(UiTextbox *box)
         wchar_t *line = wcs_dup_n(text, length);
         for (size_t index = 0; index < length; index++)
             if (line[index] == L'\t') line[index] = L' ';
-        textbox_insert(box, line, length);
+        textbox_insert(paste->box, line, length);
         free(line);
-        free(text);
     }
+    free(text);
+    paste_unref(paste);
+    return alive;
 }
 
 static int word_left(const wchar_t *text, int index)
@@ -843,8 +871,8 @@ static bool textbox_key(UiElement *element, unsigned key)
             return true;
         case 'V':
             if (!control) return false;
-            textbox_paste(box);
-            textbox_notify(box);
+            // 读取期间窗口可能已经关掉，输入框销毁了就不要再碰它。
+            if (textbox_paste(box)) textbox_notify(box);
             return true;
         default:
             // 能输入字符的键交给 WM_CHAR；Esc、Tab 等交给窗口。
@@ -917,6 +945,13 @@ static void textbox_mouse(UiElement *element, const UiMouseEvent *event)
 static void textbox_destroy(UiElement *element)
 {
     UiTextbox *box = (UiTextbox *)element;
+    if (box->paste)
+    {
+        // 读剪贴板还没回来时先断开：回来以后不会再往已经释放的输入框里写。
+        box->paste->box = NULL;
+        paste_unref(box->paste);
+        box->paste = NULL;
+    }
     wstr_free(&box->text);
     ui_text_free(&box->placeholder);
 }
@@ -936,6 +971,9 @@ UiElement *ui_textbox(const wchar_t *text, UiText placeholder, int max_length, U
     box->changed = changed;
     box->submitted = submitted;
     box->context = context;
+    box->paste = xcalloc(1, sizeof(TextboxPaste));
+    box->paste->refs = 1;
+    box->paste->box = box;
     return &box->base;
 }
 

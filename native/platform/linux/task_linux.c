@@ -51,6 +51,7 @@ static GThreadPool *make_pool(int threads)
 bool task_initialize(void)
 {
     if (pool) return true;
+    shutting_down = false;
     int processors = (int)g_get_num_processors();
     int threads = processors < 2 ? 2 : processors > 4 ? 4 : processors;
     pool = make_pool(threads);
@@ -84,8 +85,11 @@ static void submit(GThreadPool *target, TaskWork work, TaskDone done, void *data
     *task = (Task){ work, done, data };
     if (!g_thread_pool_push(target, task, NULL))
     {
+        // 线程池收不下（通常只在退出时）：和没初始化一样在界面线程上直接做完，
+        // 不能只投 done，否则 done 拿到的是没算过的数据（比如把所有项目当成已删除）。
         free(task);
-        task_post(done, data);
+        if (work) work(data);
+        if (done) done(data);
     }
 }
 

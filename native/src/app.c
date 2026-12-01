@@ -309,6 +309,8 @@ void app_prepare_for_shutdown(void)
     frames_shutdown();
     gfx_shutdown();
     task_shutdown();
+    // 后台任务停下来之后再放语言包：它们运行时会读 tr 的译文。
+    language_packs_shutdown();
     if (ole_initialized) OleUninitialize();
     ole_initialized = false;
     // 关闭主窗口时会再保存一次窗口位置，等它写完再退出。

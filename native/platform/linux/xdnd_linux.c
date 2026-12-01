@@ -1948,8 +1948,12 @@ static gboolean on_x_event(GIOChannel *channel, GIOCondition condition, gpointer
     if (condition & (G_IO_HUP | G_IO_ERR))
     {
         log_info(L"X11 拖放：X 连接断了，拖放桥停用");
+        // 自己的拖动源还挂着时，置物架那边在等 ui_drag_taken_over_finished 收尾；
+        // 连接断了不会再有 XdndFinished，这里按取消补一次，否则那次拖出会永远停在“正在拖”。
+        bool drag_pending = source.active || source.starting || source.batching || source.batch_timer;
         bridge.io_source = 0;       // 正在处理的就是它，别让 xdnd_stop 再去删一遍
         xdnd_stop();
+        if (drag_pending) ui_drag_taken_over_finished(0);
         return G_SOURCE_REMOVE;
     }
     while (true)

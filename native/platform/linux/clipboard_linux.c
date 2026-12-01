@@ -9,6 +9,9 @@
 #include <gdk/gdk.h>
 #include <string.h>
 
+/// 读剪贴板最多等这么久：源程序不回应当就当作没有文字，界面不能一直卡着。
+#define CLIPBOARD_READ_TIMEOUT_MILLISECONDS 1500
+
 static GdkClipboard *system_clipboard(void)
 {
     GdkDisplay *display = gdk_display_get_default();
@@ -30,27 +33,69 @@ bool clipboard_set_text(const wchar_t *text)
 typedef struct TextRead
 {
     GMainLoop *loop;
+    GCancellable *cancel;
+    guint timeout;
     char *text;
+    bool done;                  // 回调已经回来（个别实现会同步完成，这时不用再跑主循环）
+    bool abandoned;             // 等超时了，回调晚到就自己收尾
 } TextRead;
 
 static void text_ready(GObject *source, GAsyncResult *result, gpointer data)
 {
     TextRead *read = data;
-    read->text = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(source), result, NULL);
+    char *text = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(source), result, NULL);
+    if (read->abandoned)
+    {
+        // 界面这边已经等超时走了，TextRead 交给回调释放。
+        g_free(text);
+        g_object_unref(read->cancel);
+        g_free(read);
+        return;
+    }
+    read->text = text;
+    read->done = true;
     g_main_loop_quit(read->loop);
+}
+
+static gboolean text_read_timeout(gpointer data)
+{
+    TextRead *read = data;
+    // 这个源马上自己就没了，调用方不要再按这个 id 去删（会报 GLib critical）。
+    read->timeout = 0;
+    read->abandoned = true;
+    if (read->cancel) g_cancellable_cancel(read->cancel);
+    g_main_loop_quit(read->loop);
+    return G_SOURCE_REMOVE;
 }
 
 wchar_t *clipboard_get_text(void)
 {
     GdkClipboard *clipboard = system_clipboard();
     if (!clipboard) return NULL;
-    TextRead read = { .loop = g_main_loop_new(NULL, FALSE) };
-    gdk_clipboard_read_text_async(clipboard, NULL, text_ready, &read);
-    g_main_loop_run(read.loop);
-    g_main_loop_unref(read.loop);
-    if (!read.text) return NULL;
-    wchar_t *wide = wide_from_utf8(read.text, strlen(read.text));
-    g_free(read.text);
+    // 剪贴板源可能卡住不回应，不能无期限地跑嵌套主循环把界面冻住。
+    // 超时后让异步读取自己结束；回调晚到时只释放自己，不再碰已经返回的调用方。
+    TextRead *read = g_new0(TextRead, 1);
+    read->loop = g_main_loop_new(NULL, FALSE);
+    read->cancel = g_cancellable_new();
+    gdk_clipboard_read_text_async(clipboard, read->cancel, text_ready, read);
+    if (!read->done)
+    {
+        read->timeout = g_timeout_add(CLIPBOARD_READ_TIMEOUT_MILLISECONDS, text_read_timeout, read);
+        g_main_loop_run(read->loop);
+    }
+    if (read->timeout) g_source_remove(read->timeout);
+    g_main_loop_unref(read->loop);
+    read->loop = NULL;
+    if (read->abandoned) return NULL;
+    g_object_unref(read->cancel);
+    if (!read->text)
+    {
+        g_free(read);
+        return NULL;
+    }
+    wchar_t *wide = wide_from_utf8(read->text, strlen(read->text));
+    g_free(read->text);
+    g_free(read);
     return wide;
 }
 
@@ -59,6 +104,7 @@ bool clipboard_set_files(const StrList *paths)
     GdkClipboard *clipboard = system_clipboard();
     if (!clipboard || !paths || paths->count == 0) return false;
     GFile **files = g_new0(GFile *, (gsize)paths->count);
+    int file_count = 0;
     char *text = NULL;
     size_t text_length = 0;
     WStr joined = {0};
@@ -67,30 +113,31 @@ bool clipboard_set_files(const StrList *paths)
         size_t length = 0;
         char *utf8 = utf8_from_wide(paths->items[index], &length);
         if (!utf8) continue;
-        files[index] = g_file_new_for_path(utf8);
+        // 转换失败的路径不占位置：文件列表里不能留 NULL，文字里也不留多余的分隔行。
+        files[file_count++] = g_file_new_for_path(utf8);
         free(utf8);
-        if (index > 0) wstr_append(&joined, L"\r\n");
+        if (file_count > 1) wstr_append(&joined, L"\r\n");
         wstr_append(&joined, paths->items[index]);
     }
     text = utf8_from_wide(joined.data ? joined.data : L"", &text_length);
     wstr_free(&joined);
-    GdkFileList *list = gdk_file_list_new_from_array(files, (gsize)paths->count);
-    for (int index = 0; index < paths->count; index++)
-        if (files[index]) g_object_unref(files[index]);
+    GdkFileList *list = file_count > 0 ? gdk_file_list_new_from_array(files, (gsize)file_count) : NULL;
+    for (int index = 0; index < file_count; index++) g_object_unref(files[index]);
     g_free(files);
-    if (!list)
+    GdkContentProvider *providers[2];
+    int count = 0;
+    if (list)
+    {
+        providers[count++] = gdk_content_provider_new_typed(GDK_TYPE_FILE_LIST, list);
+        // GdkFileList 不是 GObject，用 g_boxed_free 释放（GValue 里已经复制了一份）。
+        g_boxed_free(GDK_TYPE_FILE_LIST, list);
+    }
+    if (text && text_length > 0) providers[count++] = gdk_content_provider_new_typed(G_TYPE_STRING, text);
+    if (count == 0)
     {
         free(text);
         return false;
     }
-    GdkContentProvider *providers[2];
-    int count = 0;
-    providers[count++] = gdk_content_provider_new_typed(GDK_TYPE_FILE_LIST, list);
-    // GdkFileList 不是 GObject，用 g_boxed_free 释放（GValue 里已经复制了一份）。
-    g_boxed_free(GDK_TYPE_FILE_LIST, list);
-    GdkContentProvider *text_provider = NULL;
-    if (text && text_length > 0) text_provider = gdk_content_provider_new_typed(G_TYPE_STRING, text);
-    if (text_provider) providers[count++] = text_provider;
     // gdk_content_provider_new_union 接管（transfer full）传进去的每个 provider，
     // 之后不能再自己 unref，否则剪贴板用到时已经是释放过的内存。
     GdkContentProvider *provider = count > 1 ? gdk_content_provider_new_union(providers, (gsize)count) : providers[0];

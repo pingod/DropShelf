@@ -33,6 +33,8 @@ const wchar_t *language_pack_find(const LanguagePack *pack, const wchar_t *sourc
 /// 重新查找语言包：程序所在文件夹和 user_directory（设置所在文件夹里的 Languages 文件夹），后者的同名文件优先。
 /// 之前选用的语言包随之失效，调用后要重新 language_set_pack。
 void language_packs_reload(const wchar_t *user_directory);
+/// 退出时释放所有语言包（包括重载时先留着、等后台线程用完的旧包）。
+void language_packs_shutdown(void);
 int language_packs_count(void);
 LanguagePack *language_packs_at(int index);                     // 按名称排序
 LanguagePack *language_packs_find(const wchar_t *id);           // 不区分大小写；没有时返回 NULL
