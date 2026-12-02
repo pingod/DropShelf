@@ -1,4 +1,4 @@
-// 翻译模板：把全部界面文字的原文写成一个空白的语言包。和 C# 版的 LanguageTemplate 对应：
+// 翻译模板：将全部界面文案导出为空白语言包。
 // 逐条取一遍文字（带参数的用几组有代表性的参数各取一次），取的时候记下中英文原文或模板。
 #include "lang.h"
 #include "json.h"
@@ -18,7 +18,8 @@ static void collect(const wchar_t *chinese, const wchar_t *english, void *contex
 {
     Collected *collected = context;
     for (int index = 0; index < collected->chinese.count; index++)
-        if (wcscmp(collected->chinese.items[index], chinese) == 0 && wcscmp(collected->english.items[index], english) == 0) return;
+        if (wcscmp(collected->chinese.items[index], chinese) == 0 && wcscmp(collected->english.items[index], english) == 0)
+            return;
     strlist_add(&collected->chinese, chinese);
     strlist_add(&collected->english, english);
 }

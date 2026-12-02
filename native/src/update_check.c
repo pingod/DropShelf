@@ -18,6 +18,7 @@
 #define RELEASES_HOST L"api.github.com"
 #define RELEASES_PATH L"/repos/wangmingkun148/dropshelf/releases?per_page=30"
 #define TIMEOUT_MILLISECONDS 10000
+#define MAX_RELEASE_BYTES (8u * 1024u * 1024u)
 
 bool update_parse_tag(const wchar_t *tag, int *major, int *minor, int *patch)
 {
@@ -39,9 +40,10 @@ bool update_parse_tag(const wchar_t *tag, int *major, int *minor, int *patch)
         }
         parts[count++] = (int)value;
         if (*cursor != L'.') break;
+        if (count == 4) return false;
         cursor++;
     }
-    // 和 C# 的 Version.TryParse 一样：两到四段，后面不能再有别的。
+    // 解析 2~4 段纯数字版本号。
     if (*cursor || count < 2) return false;
     *major = parts[0];
     *minor = parts[1];
@@ -79,7 +81,8 @@ UpdateOutcome update_find_newer(const wchar_t *json, int major, int minor, int p
     for (int index = 0; index < root->count; index++)
     {
         const JsonValue *release = root->items[index];
-        if (release->type != JSON_OBJECT || is_true(release, L"draft") || is_true(release, L"prerelease")) continue;
+        if (release->type != JSON_OBJECT || is_true(release, L"draft") || is_true(release, L"prerelease"))
+            continue;
         const JsonValue *tag = json_get(release, L"tag_name");
         int v[3];
         if (!tag || tag->type != JSON_STRING || !update_parse_tag(tag->string, &v[0], &v[1], &v[2])) continue;
@@ -131,7 +134,10 @@ static char *download(long *status)
         WINHTTP_FLAG_SECURE) : NULL;
     char *body = NULL;
     size_t length = 0;
-    if (request && WinHttpSendRequest(request, L"Accept: application/vnd.github+json\r\n", (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+    bool complete = false;
+    DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+    if (request && WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirect_policy, sizeof(redirect_policy)) &&
+        WinHttpSendRequest(request, L"Accept: application/vnd.github+json\r\n", (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
         WinHttpReceiveResponse(request, NULL))
     {
         DWORD code = 0, size = sizeof(code);
@@ -140,9 +146,13 @@ static char *download(long *status)
         for (;;)
         {
             DWORD available = 0;
-            if (!WinHttpQueryDataAvailable(request, &available) || available == 0) break;
-            // 发布列表不会很大；太大说明不对，不再读。
-            if (length + available > 8 * 1024 * 1024) break;
+            if (!WinHttpQueryDataAvailable(request, &available)) break;
+            if (available == 0)
+            {
+                complete = true;
+                break;
+            }
+            if (available > MAX_RELEASE_BYTES - length) break;
             body = xrealloc(body, length + available + 1);
             DWORD read = 0;
             if (!WinHttpReadData(request, body + length, available, &read) || read == 0) break;
@@ -153,7 +163,9 @@ static char *download(long *status)
     if (request) WinHttpCloseHandle(request);
     if (connection) WinHttpCloseHandle(connection);
     WinHttpCloseHandle(session);
-    return body;
+    if (complete) return body;
+    free(body);
+    return NULL;
 }
 
 #else
@@ -167,9 +179,9 @@ typedef struct Downloaded
 static size_t curl_received(char *part, size_t size, size_t count, void *data)
 {
     Downloaded *downloaded = data;
+    if (!size || !count) return 0;
+    if (count > (MAX_RELEASE_BYTES - downloaded->length) / size) return 0;
     size_t bytes = size * count;
-    // 发布列表不会很大；太大说明不对，不再读。
-    if (downloaded->length + bytes > 8 * 1024 * 1024) return 0;
     downloaded->body = xrealloc(downloaded->body, downloaded->length + bytes + 1);
     memcpy(downloaded->body + downloaded->length, part, bytes);
     downloaded->length += bytes;
@@ -191,11 +203,11 @@ static char *download(long *status)
     curl_easy_setopt(curl, CURLOPT_URL, "https://api.github.com/repos/wangmingkun148/dropshelf/releases?per_page=30");
     curl_easy_setopt(curl, CURLOPT_USERAGENT, narrow_agent ? narrow_agent : "DropShelf");
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     // 只连本项目用的地址，不接受内容里给出的其他跳转。
-    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 0L);
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, TIMEOUT_MILLISECONDS / 1000);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, TIMEOUT_MILLISECONDS / 1000);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, (long)TIMEOUT_MILLISECONDS);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long)TIMEOUT_MILLISECONDS);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_received);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &downloaded);
     CURLcode result = curl_easy_perform(curl);
@@ -231,7 +243,8 @@ static void check_work(void *data)
     free(body);
     int major = 0, minor = 0, patch = 0;
     swscanf(DROPSHELF_VERSION, L"%d.%d.%d", &major, &minor, &patch);
-    if (update_find_newer(json ? json : L"", major, minor, patch, &check->info) == UPDATE_ERROR) log_error(L"检查更新失败：发布列表的格式不对");
+    if (update_find_newer(json ? json : L"", major, minor, patch, &check->info) == UPDATE_ERROR)
+        log_error(L"检查更新失败：发布列表的格式不对");
     free(json);
 }
 

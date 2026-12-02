@@ -113,7 +113,7 @@ void shelf_item_set_thumbnail(ShelfItem *item, GfxImage *image)
     item->thumbnail = image;
 }
 
-// ───────────── 文字 ─────────────
+/* 文字 */
 
 const wchar_t *path_extension(const wchar_t *path)
 {
@@ -169,7 +169,7 @@ wchar_t *text_summarize(const wchar_t *text, int maximum)
     return wstr_take(&builder);
 }
 
-/// 网址的各部分：协议后面的主机和路径。只认 http 和 https。
+// 网址的各部分：协议后面的主机和路径。只认 http 和 https。
 static bool url_parts(const wchar_t *url, const wchar_t **host, size_t *host_length, const wchar_t **path, size_t *path_length)
 {
     if (!url) return false;
@@ -232,7 +232,7 @@ wchar_t *url_host(const wchar_t *url)
     return result;
 }
 
-/// 和 Uri.AbsolutePath 一样：反斜杠换成斜杠，非 ASCII 字符和空格按 UTF-8 转义。
+// 反斜杠换为斜杠，非 ASCII 字符和空格按 UTF-8 百分号转义。
 static void append_escaped_path(WStr *out, const wchar_t *path, size_t length)
 {
     for (size_t index = 0; index < length; index++)
@@ -409,12 +409,13 @@ bool shelf_item_refresh_availability(ShelfItem *item)
     return available;
 }
 
-// ───────────── 文件信息 ─────────────
+/* 文件信息 */
 
 bool file_size_of(const wchar_t *path, long long *size)
 {
     WIN32_FILE_ATTRIBUTE_DATA data;
-    if (!io_get_attributes_ex(path, GetFileExInfoStandard, &data) || (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return false;
+    if (!io_get_attributes_ex(path, GetFileExInfoStandard, &data) || (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+        return false;
     *size = ((long long)data.nFileSizeHigh << 32) | data.nFileSizeLow;
     return true;
 }
@@ -495,7 +496,7 @@ typedef struct FolderWalk
     volatile LONG *cancelled;
 } FolderWalk;
 
-/// 递归累加文件大小。联接点和符号链接不进去也不计入（OneDrive 等按需下载的文件和文件夹照常计入），没有权限的子文件夹跳过。
+// 递归累加文件大小。联接点和符号链接不进去也不计入（OneDrive 等按需下载的文件和文件夹照常计入），没有权限的子文件夹跳过。
 static bool walk_folder(const wchar_t *path, FolderWalk *walk)
 {
     wchar_t *pattern = path_join(path, L"*");
@@ -532,8 +533,8 @@ static bool walk_folder(const wchar_t *path, FolderWalk *walk)
     return ok;
 }
 
-/// 第一层只列一遍：一边数有几项，一边累加大小（原来先列一遍数个数，再从头列一遍算大小）。
-/// 大小超出预算以后不再往子文件夹里走，但第一层照样数完。
+// 第一层只列一遍：一边数有几项，一边累加大小（原来先列一遍数个数，再从头列一遍算大小）。
+// 大小超出预算以后不再往子文件夹里走，但第一层照样数完。
 bool folder_measure(const wchar_t *path, int *children, bool *has_size, long long *size, volatile LONG *cancelled)
 {
     *children = 0;
@@ -573,7 +574,8 @@ bool folder_measure(const wchar_t *path, int *children, bool *has_size, long lon
             continue;
         }
         walk.size += ((long long)found.nFileSizeHigh << 32) | found.nFileSizeLow;
-        if (++walk.files > FOLDER_MAXIMUM_FILES || GetTickCount64() - walk.started > FOLDER_SIZE_BUDGET_MS) walk.exceeded = true;
+        if (++walk.files > FOLDER_MAXIMUM_FILES || GetTickCount64() - walk.started > FOLDER_SIZE_BUDGET_MS)
+            walk.exceeded = true;
     } while (FindNextFileW(search, &found));
     FindClose(search);
     if (!ok) return false;

@@ -49,7 +49,7 @@ static bool hotkey_registered;
 static bool has_shown_tray_hint;
 static bool exiting;
 static bool ole_initialized;
-/// 诊断日志用：识别到手势的时刻，记下探针多久后确认正在拖放。
+// 诊断日志用：识别到手势的时刻，记下探针多久后确认正在拖放。
 static LARGE_INTEGER gesture_at;
 static ScreenEdge pending_edge;
 
@@ -75,7 +75,7 @@ void app_main_window_closed(void)
     tray_show_still_running_hint();
 }
 
-// ───────────── 设置 ─────────────
+/* 设置 */
 
 static wchar_t *language_pack_directory(void)
 {
@@ -85,7 +85,7 @@ static wchar_t *language_pack_directory(void)
     return directory;
 }
 
-/// 快速操作的布局、四个位置和自定义操作都没变。
+// 快速操作的布局、四个位置和自定义操作都没变。
 static bool quick_actions_settings_equal(const AppSettings *first, const AppSettings *second)
 {
     if (first->quick_action_layout != second->quick_action_layout || !strlist_equal(&first->quick_action_slots, &second->quick_action_slots, false) ||
@@ -96,13 +96,13 @@ static bool quick_actions_settings_equal(const AppSettings *first, const AppSett
     return true;
 }
 
-/// 观察的文件夹里有新文件写完了：在屏幕边缘探出置物架的一角。
+// 观察的文件夹里有新文件写完了：在屏幕边缘探出置物架的一角。
 static void on_watched_files(const StrList *paths)
 {
     if (!exiting) shelf_peek_add(paths);
 }
 
-/// 设置变化后让各部分立即生效。
+// 设置变化后让各部分立即生效。
 static void apply_settings(const AppSettings *previous, const AppSettings *current)
 {
     if (previous->theme != current->theme || !wcs_equal(previous->accent_color, current->accent_color))
@@ -150,7 +150,8 @@ void app_update_settings(void (*change)(AppSettings *settings, void *context), v
 
 static void change_watch_add(AppSettings *target, void *context)
 {
-    if (strlist_index_of(&target->watched_folders, context, true) < 0) strlist_add(&target->watched_folders, context);
+    if (strlist_index_of(&target->watched_folders, context, true) < 0)
+        strlist_add(&target->watched_folders, context);
 }
 
 static void change_watch_remove(AppSettings *target, void *context)
@@ -238,7 +239,7 @@ bool app_set_start_with_windows(bool enabled)
     return true;
 }
 
-/// 设置里开着开机启动时，每次启动都重新登记一次：程序换了位置（比如便携版挪了文件夹）后仍然有效。
+// 设置里开着开机启动时，每次启动都重新登记一次：程序换了位置（比如便携版挪了文件夹）后仍然有效。
 static void restore_startup_registration(void)
 {
     if (!settings.start_with_windows || startup_set_enabled(true)) return;
@@ -246,7 +247,7 @@ static void restore_startup_registration(void)
     settings_save(&settings);
 }
 
-// ───────────── 托盘和快捷键要做的事 ─────────────
+/* 托盘和快捷键要做的事 */
 
 void app_show_main_window(void)
 {
@@ -317,10 +318,10 @@ void app_prepare_for_shutdown(void)
     settings_flush();
 }
 
-// ───────────── 手势 ─────────────
+/* 手势 */
 
-/// 发送一次零距离的鼠标移动。光标静止时，正在拖放的程序要等到下一次移动才会发现光标下出现了新窗口；
-/// 从屏幕边缘呼出置物架时光标往往停着不动，用它让拖放立即交给新窗口。
+// 发送一次零距离的鼠标移动。光标静止时，正在拖放的程序要等到下一次移动才会发现光标下出现了新窗口；
+// 从屏幕边缘呼出置物架时光标往往停着不动，用它让拖放立即交给新窗口。
 static void nudge_mouse(void)
 {
     INPUT input = { .type = INPUT_MOUSE };
@@ -328,7 +329,7 @@ static void nudge_mouse(void)
     SendInput(1, &input, sizeof(input));
 }
 
-/// 放到消息队列里稍后再做：探针窗口先显示出来。
+// 放到消息队列里稍后再做：探针窗口先显示出来。
 static void nudge_mouse_later(void)
 {
     if (message_window) PostMessageW(message_window, MESSAGE_NUDGE_MOUSE, 0, 0);
@@ -344,9 +345,17 @@ static double milliseconds_since(LARGE_INTEGER start)
 
 static bool is_blocked_at(POINT point)
 {
-    if (!foreground_watcher_is_blocked_at(point)) return false;
-    log_trace(L"识别到手势 (%ld, %ld)，但前台或光标下是屏蔽的应用，不弹出置物架", point.x, point.y);
-    return true;
+    if (foreground_watcher_is_blocked_at(point))
+    {
+        log_trace(L"识别到手势 (%ld, %ld)，但前台或光标下是屏蔽的应用，不弹出置物架", point.x, point.y);
+        return true;
+    }
+    if (settings.pause_in_fullscreen && foreground_is_fullscreen())
+    {
+        log_trace(L"识别到手势 (%ld, %ld)，但前台是全屏的程序，不弹出置物架", point.x, point.y);
+        return true;
+    }
+    return false;
 }
 
 static void on_gesture(GestureEvent event, ScreenEdge edge, POINT point)
@@ -393,7 +402,7 @@ static void on_blocked_changed(bool blocked)
     hotkey_service_set_paused(blocked);
 }
 
-// ───────────── 消息窗口 ─────────────
+/* 消息窗口 */
 // 隐藏的顶层窗口：接收托盘图标回调、全局快捷键、资源管理器重启通知和另一个进程转交的命令行。
 
 static LRESULT CALLBACK message_window_procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
@@ -489,8 +498,9 @@ static HWND create_message_window(HINSTANCE instance)
 
 static void on_hotkey_pressed(void)
 {
-    // 屏蔽的应用在前台时不响应（快捷键本该已经注销，这里再确认一次）。
-    if (!foreground_watcher_check()) app_new_shelf();
+    // 屏蔽的应用在前台时不响应（快捷键本该已经注销，这里再确认一次）；全屏的程序在前台时也不响应。
+    if (foreground_watcher_check() || (settings.pause_in_fullscreen && foreground_is_fullscreen())) return;
+    app_new_shelf();
 }
 
 bool app_start(HINSTANCE instance, bool start_in_background)

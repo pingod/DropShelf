@@ -23,7 +23,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-/// 本程序自己的窗口不算“前台程序”。
+// 本程序自己的窗口不算“前台程序”。
 static const wchar_t *self_classes[] = { L"dropshelf", L"io.github.wangmingkun148.DropShelf" };
 
 static bool is_self(const wchar_t *name)
@@ -33,7 +33,7 @@ static bool is_self(const wchar_t *name)
     return false;
 }
 
-// ───────────── 解析（纯函数，测试用） ─────────────
+/* 解析（纯函数，测试用） */
 
 static const wchar_t *client_class(const JsonValue *client)
 {
@@ -42,7 +42,7 @@ static const wchar_t *client_class(const JsonValue *client)
     return name->string;
 }
 
-/// 有映射、没被隐藏的窗口才算“有窗口”。
+// 有映射、没被隐藏的窗口才算“有窗口”。
 static bool client_visible(const JsonValue *client)
 {
     const JsonValue *mapped = json_get(client, L"mapped");
@@ -119,7 +119,8 @@ bool foreground_is_fullscreen(void)
 
 static int compare_names(const void *first, const void *second)
 {
-    const wchar_t *a = *(const wchar_t *const *)first, *b = *(const wchar_t *const *)second;
+    const wchar_t *a = *(const wchar_t *const *)first;
+    const wchar_t *b = *(const wchar_t *const *)second;
     return wcscmp(a, b);
 }
 
@@ -163,7 +164,7 @@ void foreground_clients_at(const wchar_t *text, int x, int y, StrList *classes)
     json_free(value);
 }
 
-// ───────────── 监视 ─────────────
+/* 监视 */
 
 static StrList blocked;
 static bool is_blocked;
@@ -178,7 +179,7 @@ static char *request_clients(void)
     return hyprland_request("j/clients");
 }
 
-/// 问一次前台窗口，更新屏蔽状态；变了就告诉监听者。
+// 问一次前台窗口，更新屏蔽状态；变了就告诉监听者。
 static void update(void)
 {
     if (blocked.count == 0)
@@ -218,7 +219,7 @@ static void schedule_update(void)
     if (g_atomic_int_compare_and_exchange(&update_pending, 0, 1)) g_idle_add(update_idle, NULL);
 }
 
-/// 等一会儿再重连；期间收到停止请求就返回 true。
+// 等一会儿再重连；期间收到停止请求就返回 true。
 static bool wait_before_reconnect(void)
 {
     struct pollfd waited = { .fd = wake_pipe[0], .events = POLLIN };
@@ -226,9 +227,9 @@ static bool wait_before_reconnect(void)
     return ready > 0 && (waited.revents & POLLIN);
 }
 
-/// 收 Hyprland 的事件流；只关心前台窗口变了，收到就重新问一次。
-/// Hyprland 重启、重载配置或启动时事件 socket 还没就绪都会断开，断了就退避重连，
-/// 不然屏蔽应用的前台检测会一直停在旧状态。
+// 收 Hyprland 的事件流；只关心前台窗口变了，收到就重新问一次。
+// Hyprland 重启、重载配置或启动时事件 socket 还没就绪都会断开，断了就退避重连，
+// 不然屏蔽应用的前台检测会一直停在旧状态。
 static void *watch_events(void *parameter)
 {
     (void)parameter;
@@ -269,7 +270,8 @@ static void *watch_events(void *parameter)
             for (size_t index = 0; index < used; index++)
             {
                 if (buffer[index] != '\n') continue;
-                if ((size_t)(index - start) >= 14 && strncmp(buffer + start, "activewindow>>", 14) == 0) schedule_update();
+                if ((size_t)(index - start) >= 14 && strncmp(buffer + start, "activewindow>>", 14) == 0)
+                    schedule_update();
                 start = index + 1;
             }
             if (start > 0)
@@ -321,7 +323,8 @@ void foreground_watcher_set_blocked_apps(const StrList *names)
 {
     strlist_clear(&blocked);
     for (int index = 0; index < names->count; index++)
-        if (strlist_index_of(&blocked, names->items[index], true) < 0) strlist_add(&blocked, names->items[index]);
+        if (strlist_index_of(&blocked, names->items[index], true) < 0)
+            strlist_add(&blocked, names->items[index]);
     if (blocked.count > 0) start_watching();
     else stop_watching();
     update();

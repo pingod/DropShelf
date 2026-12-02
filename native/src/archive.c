@@ -1,4 +1,5 @@
 #include "archive.h"
+#include "archive_paths.h"
 #include "attachment_cache.h"
 #include "file_ops.h"
 #include "log.h"
@@ -16,47 +17,6 @@ static bool is_separator(wchar_t character)
     return character == L'\\' || character == L'/';
 }
 
-// ───────────── 来源和输出位置 ─────────────
-
-/// 存在的路径，转成完整路径，去掉重复（不分大小写）。
-static StrList normalize_sources(const StrList *paths)
-{
-    StrList sources = {0};
-    // 查重用排好序的集合：一次压缩几千个文件时不用两两比较。
-    TextSet seen = { .ignore_case = true };
-    for (int index = 0; index < paths->count; index++)
-    {
-        if (!path_is_available(paths->items[index])) continue;
-        wchar_t *full = path_full(paths->items[index]);
-        if (text_set_add(&seen, full)) strlist_add_owned(&sources, full);
-        else free(full);
-    }
-    text_set_clear(&seen);
-    return sources;
-}
-
-/// 输出放在哪里：指定了就用指定的；否则文件放在它旁边，文件夹放在它的上一级（磁盘根目录不行）。
-static wchar_t *destination_directory(const wchar_t *source, const wchar_t *requested)
-{
-    if (!wcs_is_blank(requested)) return directory_create(requested) ? wcs_dup(requested) : NULL;
-    wchar_t *trimmed = path_trim_end_separator(source);
-    wchar_t *parent = path_directory(trimmed);
-    if (parent && wcslen(parent) >= wcslen(trimmed))
-    {
-        free(parent);
-        parent = NULL;
-    }
-    free(trimmed);
-    return parent;
-}
-
-/// 文件去掉扩展名，文件夹用它的名称。
-static wchar_t *source_name(const wchar_t *source)
-{
-    if (!path_is_directory(source)) return path_file_stem(source);
-    return path_folder_name(source);
-}
-
 static wchar_t *temporary_name(const wchar_t *directory, const wchar_t *suffix)
 {
     wchar_t *guid = new_guid_text();
@@ -68,7 +28,7 @@ static wchar_t *temporary_name(const wchar_t *directory, const wchar_t *suffix)
     return path;
 }
 
-// ───────────── 写入 ZIP ─────────────
+/* 写入 ZIP */
 
 typedef struct ZipWriter
 {
@@ -88,7 +48,8 @@ static size_t write_archive(void *opaque, mz_uint64 offset, const void *buffer, 
     size_t written = 0;
     while (written < count)
     {
-        DWORD chunk = count - written > (1u << 30) ? (1u << 30) : (DWORD)(count - written), done = 0;
+        DWORD chunk = count - written > (1u << 30) ? (1u << 30) : (DWORD)(count - written);
+        DWORD done = 0;
         if (!WriteFile(writer->file, (const char *)buffer + written, chunk, &done, NULL) || done == 0) break;
         written += done;
     }
@@ -114,7 +75,8 @@ static size_t read_file_at(void *opaque, mz_uint64 offset, void *buffer, size_t 
     size_t total = 0;
     while (total < count)
     {
-        DWORD chunk = count - total > (1u << 30) ? (1u << 30) : (DWORD)(count - total), done = 0;
+        DWORD chunk = count - total > (1u << 30) ? (1u << 30) : (DWORD)(count - total);
+        DWORD done = 0;
         if (!ReadFile(reader->file, (char *)buffer + total, chunk, &done, NULL) || done == 0) break;
         total += done;
     }
@@ -129,14 +91,14 @@ static time_t unix_time(FILETIME time)
     return (time_t)((value.QuadPart - 116444736000000000ull) / 10000000ull);
 }
 
-/// 这么大以上的文件先取样看值不值得压缩。
+// 这么大以上的文件先取样看值不值得压缩。
 #define SAMPLE_FROM_SIZE (1024 * 1024)
 #define SAMPLE_BYTES (32 * 1024)
 #define SAMPLE_COUNT 3
 
-/// 视频、照片、压缩包这类内容本身已经压缩过，再压一遍几乎不会变小，却要花掉绝大部分时间
-/// （压缩每秒只能处理几十 MB，原样存入只受磁盘速度限制）。在文件的 1/4、1/2、3/4 处各取一小段快速压一下，
-/// 合起来省不到 3% 就原样存入。小文件不取样，照常压缩；读不到样本时也照常压缩。
+// 视频、照片、压缩包这类内容本身已经压缩过，再压一遍几乎不会变小，却要花掉绝大部分时间
+// （压缩每秒只能处理几十 MB，原样存入只受磁盘速度限制）。在文件的 1/4、1/2、3/4 处各取一小段快速压一下，
+// 合起来省不到 3% 就原样存入。小文件不取样，照常压缩；读不到样本时也照常压缩。
 static bool is_already_compressed(FileReader *reader, unsigned long long size)
 {
     if (size < SAMPLE_FROM_SIZE) return false;
@@ -189,39 +151,18 @@ static bool add_folder_entry(mz_zip_archive *zip, const wchar_t *entry_name)
     wstr_appendf(&name, L"%ls/", entry_name);
     char *utf8 = utf8_from_wide(name.data, NULL);
     wstr_free(&name);
-    bool ok = mz_zip_writer_add_mem(zip, utf8, NULL, 0, MZ_NO_COMPRESSION);
+    bool ok = mz_zip_writer_add_mem(zip, utf8, "", 0, MZ_NO_COMPRESSION);
     free(utf8);
     return ok;
 }
 
-/// 压缩包里还没用过的名称：重名时加 (2)、(3)，分隔符换成 /。
-static wchar_t *available_entry_name(const wchar_t *requested, StrList *used)
-{
-    wchar_t *candidate = wcs_dup(requested);
-    wchar_t *stem, *extension;
-    path_split_name(requested, &stem, &extension);
-    for (int suffix = 2; strlist_index_of(used, candidate, true) >= 0; suffix++)
-    {
-        free(candidate);
-        WStr next = {0};
-        wstr_appendf(&next, L"%ls (%d)%ls", stem, suffix, extension);
-        candidate = wstr_take(&next);
-    }
-    free(stem);
-    free(extension);
-    strlist_add(used, candidate);
-    for (wchar_t *cursor = candidate; *cursor; cursor++)
-        if (*cursor == L'\\') *cursor = L'/';
-    return candidate;
-}
-
-/// 整棵目录树只走一遍：每个文件夹列一次，文件直接写入，子文件夹排队，什么都没有的文件夹留一个空条目。
-/// 符号链接和目录联接不跟进也不写入，但所在的文件夹不算空。OneDrive 等按需下载的文件和文件夹也带重解析点属性，
-/// 但是真正的内容，照常压缩（见 find_data_is_link）。
-static bool add_directory(mz_zip_archive *zip, const wchar_t *directory, StrList *used)
+// 整棵目录树只走一遍：每个文件夹列一次，文件直接写入，子文件夹排队，什么都没有的文件夹留一个空条目。
+// 符号链接和目录联接不跟进也不写入，但所在的文件夹不算空。OneDrive 等按需下载的文件和文件夹也带重解析点属性，
+// 但是真正的内容，照常压缩（见 find_data_is_link）。
+static bool add_directory(mz_zip_archive *zip, const wchar_t *directory, const wchar_t *temporary, StrList *used)
 {
     wchar_t *folder_name = path_folder_name(directory);
-    wchar_t *root_name = available_entry_name(folder_name, used);
+    wchar_t *root_name = archive_entry_name(folder_name, used);
     free(folder_name);
     bool ok = true, has_entries = false, first = true;
     StrList pending_paths = {0}, pending_names = {0};
@@ -251,11 +192,12 @@ static bool add_directory(mz_zip_archive *zip, const wchar_t *directory, StrList
             do
             {
                 if (wcscmp(data.cFileName, L".") == 0 || wcscmp(data.cFileName, L"..") == 0) continue;
+                if (path_equal(data.cFileName, path_file_name(temporary))) continue;
                 empty = false;
                 if (find_data_is_link(&data)) continue;
+                wchar_t *full = path_join(current, data.cFileName);
                 WStr name = {0};
                 wstr_appendf(&name, L"%ls/%ls", current_name, data.cFileName);
-                wchar_t *full = path_join(current, data.cFileName);
                 if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
                 {
                     strlist_add_owned(&pending_paths, full);
@@ -267,6 +209,7 @@ static bool add_directory(mz_zip_archive *zip, const wchar_t *directory, StrList
                 free(full);
                 wstr_free(&name);
             } while (ok && FindNextFileW(find, &data));
+            if (ok && GetLastError() != ERROR_NO_MORE_FILES) ok = false;
             FindClose(find);
         }
         if (ok && empty && !is_root)
@@ -286,18 +229,18 @@ static bool add_directory(mz_zip_archive *zip, const wchar_t *directory, StrList
 
 void archive_compress(const StrList *paths, const wchar_t *output_directory, QuickActionResult *result)
 {
-    StrList sources = normalize_sources(paths);
+    StrList sources = archive_sources(paths);
     if (sources.count == 0)
     {
         quick_action_result_fail(result, STR_NothingToCompress);
         return;
     }
-    wchar_t *directory = destination_directory(sources.items[0], output_directory);
+    wchar_t *directory = archive_output_directory(sources.items[0], output_directory);
     wchar_t *output = NULL, *temporary = NULL;
     bool ok = directory != NULL;
     if (ok)
     {
-        wchar_t *name = sources.count == 1 ? source_name(sources.items[0]) : wcs_dup(S(STR_DefaultArchiveName));
+        wchar_t *name = sources.count == 1 ? archive_source_name(sources.items[0]) : wcs_dup(S(STR_DefaultArchiveName));
         output = path_available(directory, name, L".zip");
         free(name);
         temporary = temporary_name(directory, L".tmp");
@@ -322,10 +265,10 @@ void archive_compress(const StrList *paths, const wchar_t *output_directory, Qui
         for (int index = 0; ok && index < sources.count; index++)
         {
             const wchar_t *source = sources.items[index];
-            if (path_is_directory(source)) ok = add_directory(&zip, source, &used);
+            if (path_is_directory(source)) ok = add_directory(&zip, source, temporary, &used);
             else
             {
-                wchar_t *entry = available_entry_name(path_file_name(source), &used);
+                wchar_t *entry = archive_entry_name(path_file_name(source), &used);
                 ok = add_file(&zip, source, entry);
                 free(entry);
             }
@@ -334,7 +277,7 @@ void archive_compress(const StrList *paths, const wchar_t *output_directory, Qui
         if (ok) ok = mz_zip_writer_finalize_archive(&zip);
         if (!ok) log_error(L"写入压缩文件失败：%hs", mz_zip_get_error_string(mz_zip_get_last_error(&zip)));
         mz_zip_writer_end(&zip);
-        CloseHandle(file);
+        if (!CloseHandle(file)) ok = false;
         if (ok && !io_move_file(temporary, output, 0))
         {
             log_win32_error(L"无法保存压缩文件", GetLastError());
@@ -358,9 +301,9 @@ void archive_compress(const StrList *paths, const wchar_t *output_directory, Qui
     strlist_clear(&sources);
 }
 
-// ───────────── 解压 ZIP ─────────────
+/* 解压 ZIP */
 
-/// 条目名称：标明是 UTF-8 的按 UTF-8；没有标明的先试 UTF-8，不是再按系统的 OEM 代码页（和资源管理器一样）。
+// 条目名称：标明是 UTF-8 的按 UTF-8；没有标明的先试 UTF-8，不是再按系统的 OEM 代码页（和资源管理器一样）。
 static wchar_t *entry_name(mz_zip_archive *zip, mz_uint index, bool utf8_flag)
 {
     mz_uint length = mz_zip_reader_get_filename(zip, index, NULL, 0);
@@ -386,7 +329,7 @@ static wchar_t *entry_name(mz_zip_archive *zip, mz_uint index, bool utf8_flag)
     return name;
 }
 
-/// 条目放到 destination 里面的完整路径；会写到外面（..、绝对路径、盘符、备用数据流）时返回 NULL。
+// 条目放到 destination 里面的完整路径；会写到外面（..、绝对路径、盘符、备用数据流）时返回 NULL。
 static wchar_t *safe_target(const wchar_t *destination_base, const wchar_t *relative)
 {
     if (!relative || is_separator(relative[0]) || wcschr(relative, L':')) return NULL;
@@ -413,7 +356,7 @@ typedef struct LimitedWriter
     bool exceeded;
 } LimitedWriter;
 
-/// 实际解出的内容超过条目声明的大小时视为损坏或恶意的压缩包，防止声明很小、解出很大的压缩包写满磁盘。
+// 实际解出的内容超过条目声明的大小时视为损坏或恶意的压缩包，防止声明很小、解出很大的压缩包写满磁盘。
 static size_t write_limited(void *opaque, mz_uint64 offset, const void *buffer, size_t count)
 {
     (void)offset;
@@ -426,7 +369,8 @@ static size_t write_limited(void *opaque, mz_uint64 offset, const void *buffer, 
     size_t total = 0;
     while (total < count)
     {
-        DWORD chunk = count - total > (1u << 30) ? (1u << 30) : (DWORD)(count - total), done = 0;
+        DWORD chunk = count - total > (1u << 30) ? (1u << 30) : (DWORD)(count - total);
+        DWORD done = 0;
         if (!WriteFile(writer->file, (const char *)buffer + total, chunk, &done, NULL) || done == 0) break;
         total += done;
     }
@@ -545,13 +489,14 @@ static void finish_extraction(const wchar_t *source, wchar_t *temporary, const w
 
 static void extract_zip(const wchar_t *source, const wchar_t *output_directory, QuickActionResult *result)
 {
-    wchar_t *parent = destination_directory(source, output_directory);
+    wchar_t *parent = archive_output_directory(source, output_directory);
     wchar_t *stem = path_file_stem(source);
     wchar_t *destination = parent ? path_available(parent, stem, L"") : NULL;
     wchar_t *temporary = parent ? temporary_name(parent, L"") : NULL;
     free(stem);
     bool created = destination && io_create_directory(temporary, NULL);
-    if (created && extract_zip_safely(source, temporary)) finish_extraction(source, temporary, destination, result);
+    if (created && extract_zip_safely(source, temporary))
+        finish_extraction(source, temporary, destination, result);
     if (!result->succeeded)
     {
         log_error(L"快速解压失败：%ls", source);
@@ -563,7 +508,7 @@ static void extract_zip(const wchar_t *source, const wchar_t *output_directory, 
     free(temporary);
 }
 
-// ───────────── 解压 7z ─────────────
+/* 解压 7z */
 
 static wchar_t *tar_path(void)
 {
@@ -619,7 +564,7 @@ typedef struct TarRun
     char *error;
 } TarRun;
 
-/// 运行 tar：等它结束，期间超时就结束它；watch 不为 NULL 时盯住那个文件夹所在磁盘的剩余空间，低于保留量就结束它。
+// 运行 tar：等它结束，期间超时就结束它；watch 不为 NULL 时盯住那个文件夹所在磁盘的剩余空间，低于保留量就结束它。
 static TarRun run_tar(const wchar_t *tar, const wchar_t *const *arguments, int argument_count, bool capture_output, const wchar_t *watch)
 {
     TarRun run = {0};
@@ -651,7 +596,8 @@ static TarRun run_tar(const wchar_t *tar, const wchar_t *const *arguments, int a
     // 这边的 tar 结束后管道迟迟不断开，读取输出的线程就一直等着。
     HANDLE inherited[2];
     int inherited_count = 0;
-    if (startup.StartupInfo.hStdOutput && startup.StartupInfo.hStdOutput != INVALID_HANDLE_VALUE) inherited[inherited_count++] = startup.StartupInfo.hStdOutput;
+    if (startup.StartupInfo.hStdOutput && startup.StartupInfo.hStdOutput != INVALID_HANDLE_VALUE)
+        inherited[inherited_count++] = startup.StartupInfo.hStdOutput;
     inherited[inherited_count++] = err_write;
     SIZE_T list_size = 0;
     InitializeProcThreadAttributeList(NULL, 1, 0, &list_size);
@@ -737,7 +683,7 @@ static bool tar_succeeded(TarRun *run, const wchar_t *what)
     return false;
 }
 
-/// 列出的每个条目都必须落在 destination 里面。
+// 列出的每个条目都必须落在 destination 里面。
 static bool listing_is_safe(const char *listing, const wchar_t *destination)
 {
     if (!listing) return true;
@@ -776,7 +722,8 @@ static bool contains_links(const wchar_t *directory)
             {
                 if (wcscmp(data.cFileName, L".") == 0 || wcscmp(data.cFileName, L"..") == 0) continue;
                 if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) found = true;
-                else if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) strlist_add_owned(&pending, path_join(current, data.cFileName));
+                else if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                    strlist_add_owned(&pending, path_join(current, data.cFileName));
             } while (!found && FindNextFileW(find, &data));
             FindClose(find);
         }
@@ -796,7 +743,7 @@ static void extract_7zip(const wchar_t *source, const wchar_t *output_directory,
         quick_action_result_fail(result, STR_SevenZipUnsupported);
         return;
     }
-    wchar_t *parent = destination_directory(source, output_directory);
+    wchar_t *parent = archive_output_directory(source, output_directory);
     wchar_t *stem = path_file_stem(source);
     wchar_t *destination = parent ? path_available(parent, stem, L"") : NULL;
     wchar_t *temporary = parent ? temporary_name(parent, L"") : NULL;
@@ -829,11 +776,11 @@ static void extract_7zip(const wchar_t *source, const wchar_t *output_directory,
     free(tar);
 }
 
-// ───────────── 入口 ─────────────
+/* 入口 */
 
 void archive_run(const StrList *paths, const wchar_t *output_directory, QuickActionResult *result)
 {
-    StrList sources = normalize_sources(paths);
+    StrList sources = archive_sources(paths);
     if (sources.count == 0) quick_action_result_fail(result, STR_NothingToArchive);
     else if (sources.count == 1 && !path_is_directory(sources.items[0]))
     {

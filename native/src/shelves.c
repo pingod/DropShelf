@@ -1,8 +1,9 @@
-// 管理同时打开的多个置物架，并预先准备一个隐藏的窗口，让晃动后能立即弹出。和 C# 版的 ShelfManager 对应。
+// 管理所有已打开的置物架，并预热隐藏窗口以加快呼出。
 #include "shelf_window_internal.h"
 #include "shelf_card.h"
 #include "lang.h"
 #include "shelf_history.h"
+#include "shelf_peek.h"
 #include "log.h"
 #include "task.h"
 
@@ -11,6 +12,9 @@
 #include <shellscalingapi.h>
 #endif
 #include <stdlib.h>
+
+#define PEEK_GAP 72                 // 从观察文件夹的角点开的置物架离屏幕边缘多远（DIP）：让开沿边排着的其他角
+#define PEEK_SPACING 12             // 接连点开的几个置物架上下隔开多远（DIP）
 
 static ShelfWindow *open_shelves;   // 打开着的置物架
 static ShelfWindow *spare;          // 隐藏着待命的窗口
@@ -56,7 +60,8 @@ bool shelves_contain_point(POINT point)
     for (ShelfWindow *shelf = open_shelves; shelf; shelf = shelf->next)
     {
         RECT rect;
-        if (shelf_window_is_visible(shelf) && GetWindowRect(shelf->handle, &rect) && PtInRect(&rect, point)) return true;
+        if (shelf_window_is_visible(shelf) && GetWindowRect(shelf->handle, &rect) && PtInRect(&rect, point))
+            return true;
     }
     return false;
 }
@@ -78,16 +83,17 @@ void shelves_on_closed(ShelfWindow *shelf)
     }
 }
 
-// ───────────── 备用窗口 ─────────────
+/* 备用窗口 */
 
 static bool any_busy(void)
 {
     for (ShelfWindow *shelf = open_shelves; shelf; shelf = shelf->next)
-        if (shelf_window_is_animating(shelf) || (shelf->model->opened_by_gesture && shelf_window_is_reusable(shelf))) return true;
+        if (shelf_window_is_animating(shelf) || (shelf->model->opened_by_gesture && shelf_window_is_reusable(shelf)))
+            return true;
     return false;
 }
 
-/// 创建窗口会占用界面线程一点时间，在动画或拖动途中进行会造成卡顿，所以等到空闲再创建。
+// 创建窗口会占用界面线程一点时间，在动画或拖动途中进行会造成卡顿，所以等到空闲再创建。
 static void prewarm_tick(void *data)
 {
     (void)data;
@@ -113,7 +119,7 @@ void shelves_prewarm(void)
     task_delay(600, prewarm_tick, NULL);
 }
 
-// ───────────── 打开 ─────────────
+/* 打开 */
 
 ShelfWindow *shelves_open_at(POINT center, bool by_gesture, bool activate, ScreenEdge edge)
 {
@@ -138,10 +144,58 @@ ShelfWindow *shelves_open_at(POINT center, bool by_gesture, bool activate, Scree
     return shelf;
 }
 
-ShelfWindow *shelves_open_with_paths(POINT center, ScreenEdge edge, const StrList *paths)
+ShelfWindow *shelves_open_from_peek(ScreenEdge edge, const ShelfPopOrigin *origin, const StrList *paths)
 {
-    ShelfWindow *shelf = shelves_open_at(center, false, false, edge);
-    if (shelf) shelf_window_add_paths(shelf, paths);
+    if (shutting_down) return NULL;
+    // 这段时间里被删掉或挪走的不放。
+    StrList existing = {0};
+    for (int index = 0; index < paths->count; index++)
+        if (path_exists(paths->items[index])) strlist_add(&existing, paths->items[index]);
+    if (existing.count == 0) return NULL;
+    ensure_listener();
+    // 不复用晃动打开的空置物架：新的置物架从角那里转出来。
+    ShelfWindow *shelf = spare ? spare : shelf_window_create();
+    spare = NULL;
+    if (!shelf)
+    {
+        strlist_clear(&existing);
+        return NULL;
+    }
+    shelf->next = open_shelves;
+    open_shelves = shelf;
+    shelf->model->opened_by_gesture = false;
+    // 先放进去再出场：转出来的置物架里已经是这些文件，大小也是放好以后的。
+    shelf_model_add_files(shelf->model, &existing);
+    strlist_clear(&existing);
+    // 落在角旁边，离开屏幕边缘一点。
+    HMONITOR monitor = MonitorFromPoint(origin->center, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO info = { .cbSize = sizeof(info) };
+    GetMonitorInfoW(monitor, &info);
+    UINT dpi_x = 96, dpi_y = 96;
+    double scale = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &dpi_x, &dpi_y) == S_OK && dpi_x > 0 ? dpi_x / 96.0 : 1.0;
+    float width, height;
+    shelf_target_size(shelf, shelf->model->expanded, &width, &height);
+    double offset = (PEEK_GAP + width / 2) * scale;
+    POINT center = { (LONG)lround(edge == EDGE_LEFT ? info.rcWork.left + offset : info.rcWork.right - offset), origin->center.y };
+    // 不盖住已经开着的置物架（一个文件一个置物架时可能接连点开好几个）：上下挪到最近的空处，隔开一点。
+    int pixel_width = (int)lround(width * scale);
+    int pixel_height = (int)lround(height * scale);
+    int gap = (int)lround(PEEK_SPACING * scale);
+    int busy[2 * 16], busy_count = 0;
+    for (ShelfWindow *other = open_shelves; other && busy_count < 16; other = other->next)
+    {
+        RECT rect;
+        if (other == shelf || !shelf_window_is_visible(other) || !GetWindowRect(other->handle, &rect))
+            continue;
+        if (rect.right <= center.x - pixel_width / 2 || rect.left >= center.x + pixel_width / 2) continue;
+        busy[2 * busy_count] = rect.top - gap;
+        busy[2 * busy_count++ + 1] = rect.bottom + gap;
+    }
+    center.y = shelf_peek_stack(center.y - pixel_height / 2, pixel_height, info.rcWork, busy, busy_count) + pixel_height / 2;
+    shelf->from_peek = true;
+    shelf->peek_origin = *origin;
+    shelf_window_show_at(shelf, center, false, ENTRANCE_EDGE, edge);
+    shelves_prewarm();
     return shelf;
 }
 
@@ -152,7 +206,7 @@ ShelfWindow *shelves_open_at_cursor(bool activate)
     return shelves_open_at(cursor, false, activate, EDGE_NONE);
 }
 
-/// 紧挨着 anchor 窗口的位置：放在右边，右边放不下就放左边，两边都不行时叠在它右侧靠里一点。
+// 紧挨着 anchor 窗口的位置：放在右边，右边放不下就放左边，两边都不行时叠在它右侧靠里一点。
 static POINT next_to(HWND anchor)
 {
     POINT center = {0};
@@ -215,7 +269,8 @@ static void close_unused(void *data)
     ShelfWindow *closing[32];
     int count = 0;
     for (ShelfWindow *shelf = open_shelves; shelf && count < 32; shelf = shelf->next)
-        if (shelf->model->opened_by_gesture && shelf_window_is_reusable(shelf) && !shelf->dragging_out) closing[count++] = shelf_window_retain(shelf);
+        if (shelf->model->opened_by_gesture && shelf_window_is_reusable(shelf) && !shelf->dragging_out)
+            closing[count++] = shelf_window_retain(shelf);
     for (int index = 0; index < count; index++)
     {
         shelf_window_close_animated(closing[index]);

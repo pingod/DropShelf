@@ -21,11 +21,11 @@ Color color_with_alpha(Color color, uint8_t alpha)
 
 static uint8_t mix_channel(uint8_t from, uint8_t to, double amount)
 {
-    // 与 C# 的 Math.Round 一样，恰好一半时取偶数。
+    // 四舍六入五成双。
     return (uint8_t)rint(from + (to - from) * amount);
 }
 
-/// 只混合 RGB，结果不透明。
+// 只混合 RGB，结果不透明。
 static Color mix(Color from, Color to, double amount)
 {
     return COLOR_RGB(mix_channel(from.r, to.r, amount), mix_channel(from.g, to.g, amount), mix_channel(from.b, to.b, amount));
@@ -59,7 +59,7 @@ Color color_lerp(Color from, Color to, double amount)
     return result;
 }
 
-// ───────────── 强调色 ─────────────
+/* 强调色 */
 
 AccentPalette accent_palette_default(void)
 {
@@ -87,7 +87,7 @@ AccentPalette accent_palette_from_color(Color color)
     };
 }
 
-// ───────────── 对比度 ─────────────
+/* 对比度 */
 
 static double luminance_channel(uint8_t value)
 {
@@ -126,7 +126,7 @@ Color color_ensure_contrast(Color color, Color background, double ratio, bool li
     return current;
 }
 
-// ───────────── 调色板 ─────────────
+/* 调色板 */
 
 typedef struct NeutralColor
 {
@@ -146,6 +146,7 @@ static const NeutralColor simple_palette[] = {
     { THEME_CARD, 0xB3FFFFFF, 0x0DFFFFFF },
     { THEME_CARD_HOVER, 0xE6FFFFFF, 0x14FFFFFF },
     { THEME_CARD_BORDER, 0x14000000, 0x33000000 },
+    { THEME_SUB_ROW, 0x08000000, 0x08FFFFFF },
     { THEME_CONTROL, 0xB3FFFFFF, 0x0FFFFFFF },
     { THEME_CONTROL_HOVER, 0x80F9F9F9, 0x15FFFFFF },
     { THEME_CONTROL_PRESSED, 0x4DF9F9F9, 0x08FFFFFF },
@@ -199,6 +200,7 @@ static const NeutralColor cards_palette[] = {
     { THEME_FLYOUT_BORDER, 0xFFC9C5BB, 0xFF3D3B36 },
     { THEME_SETTING_ROW, 0xFFF2EFE8, 0xFF2E2D2A },
     { THEME_SETTING_ROW_BORDER, 0xFFE2DED5, 0xFF3A3834 },
+    { THEME_SUB_ROW, 0xFFEBE8E0, 0xFF2A2926 },
     { THEME_SHELF_SOLID, CARDS_LIGHT_BACKGROUND, CARDS_DARK_BACKGROUND },
     { THEME_SHELF_BORDER, 0xFFB4AFA4, 0xFF3A3834 },
     { THEME_SHELF_TILE, 0xFFFFFFFF, 0xFF2E2D2A },
@@ -217,7 +219,7 @@ static Color color_from_argb(uint32_t value)
     return COLOR_ARGB((uint8_t)(value >> 24), (uint8_t)(value >> 16), (uint8_t)(value >> 8), (uint8_t)value);
 }
 
-/// 先垫一层透明度为 shade 的黑，再铺一层透明度为 alpha 的 color，合成为一种半透明色。
+// 先垫一层透明度为 shade 的黑，再铺一层透明度为 alpha 的 color，合成为一种半透明色。
 static Color tint(Color color, double alpha, double shade)
 {
     double total = 1 - (1 - shade) * (1 - alpha);
@@ -293,7 +295,7 @@ void theme_build_patterns(bool dark, const Color palette[THEME_COLOR_COUNT], The
     patterns[THEME_PATTERN_TABLE] = (ThemePattern){ THEME_PATTERN_LATTICE, palette[THEME_TABLE_FILL], color_with_alpha(COLOR_WHITE, dark ? 0x0F : 0x12), 12 };
 }
 
-// ───────────── 当前主题 ─────────────
+/* 当前主题 */
 
 typedef struct Listener
 {
@@ -318,7 +320,7 @@ static const wchar_t *const accent_presets[] = {
     L"#0078D4", L"#8764B8", L"#C239B3", L"#E74856", L"#CA5010", L"#498205", L"#038387", L"#68768A"
 };
 
-/// 纸牌的默认强调色是钴蓝，色板里就不再放 Windows 默认的蓝色。
+// 纸牌的默认强调色是钴蓝，色板里就不再放 Windows 默认的蓝色。
 static int first_preset(void)
 {
     return current_look == LOOK_CARDS ? 1 : 0;
@@ -338,7 +340,8 @@ const wchar_t *theme_accent_preset(int index)
 static bool read_system_dark_mode(void)
 {
     DWORD value = 1, size = sizeof(value);
-    if (RegGetValueW(HKEY_CURRENT_USER, PERSONALIZE_KEY, L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &value, &size) != ERROR_SUCCESS) return false;
+    if (RegGetValueW(HKEY_CURRENT_USER, PERSONALIZE_KEY, L"AppsUseLightTheme", RRF_RT_REG_DWORD, NULL, &value, &size) != ERROR_SUCCESS)
+        return false;
     return value == 0;
 }
 
@@ -387,7 +390,8 @@ void theme_refresh(void)
     theme_build_palette(current_look, dark, accent, palette);
     palette[THEME_SYSTEM_ACCENT] = system.base;
     // Windows 的任何设置变化都会走到这里，颜色没变时不用通知。
-    if (palette_ready && dark == current_is_dark && memcmp(palette, current_palette, sizeof(palette)) == 0) return;
+    if (palette_ready && dark == current_is_dark && memcmp(palette, current_palette, sizeof(palette)) == 0)
+        return;
     memcpy(current_palette, palette, sizeof(palette));
     theme_build_patterns(dark, current_palette, current_patterns);
     current_is_dark = dark;

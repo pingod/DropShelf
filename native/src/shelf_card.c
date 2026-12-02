@@ -10,15 +10,15 @@
 #include <string.h>
 
 #define PI 3.14159265358979323846
-/// 翻到侧面时沿翻转轴的方向略微放大，看起来像离开了桌面。
+// 翻到侧面时沿翻转轴的方向略微放大，看起来像离开了桌面。
 #define CARD_LIFT 1.06
-/// 翻到侧面时最暗压上这么多黑色。
+// 翻到侧面时最暗压上这么多黑色。
 #define MAX_SHADE 0.3
-/// 窗口在牌经过的范围外再留出阴影的位置（DIP）。
+// 窗口在牌经过的范围外再留出阴影的位置（DIP）。
 #define SHADOW_ROOM 44.0
 #define EASE_IN_OUT EASE_BEZIER_OF(0.42, 0, 0.58, 1)
 
-// ───────────── 关键帧 ─────────────
+/* 关键帧 */
 
 static CardKey key(double ms, double x, double y, double scale, double angle, double turn)
 {
@@ -88,7 +88,7 @@ static unsigned next_random(void)
     return state;
 }
 
-/// 从 count 个版本里随机挑一个，不和上一次相同。
+// 从 count 个版本里随机挑一个，不和上一次相同。
 static int pick(int count, int *last)
 {
     int next = (int)(next_random() % (unsigned)(*last < 0 ? count : count - 1));
@@ -97,10 +97,10 @@ static int pick(int count, int *last)
     return next;
 }
 
-// ───────────── 晃动呼出 ─────────────
+/* 晃动呼出 */
 // x、y 是起手时牌中心相对落点的位置（DIP）。全程约 350 毫秒，开头 40 毫秒淡入。
 
-/// 绕竖轴左右翻开。
+// 绕竖轴左右翻开。
 static CardMotion flip_sideways(double x, double y)
 {
     CardKey keys[] = {
@@ -113,7 +113,7 @@ static CardMotion flip_sideways(double x, double y)
     return motion_of(keys, ARRAYSIZE(keys), false, 40);
 }
 
-/// 绕横轴从下往上翻起，落定前略微抬高。
+// 绕横轴从下往上翻起，落定前略微抬高。
 static CardMotion flip_upward(double x, double y)
 {
     CardKey keys[] = {
@@ -126,7 +126,7 @@ static CardMotion flip_upward(double x, double y)
     return motion_of(keys, ARRAYSIZE(keys), true, 40);
 }
 
-/// 转着翻开：起手倾角大，边翻边转正。
+// 转着翻开：起手倾角大，边翻边转正。
 static CardMotion spin_open(double x, double y)
 {
     CardKey keys[] = {
@@ -139,7 +139,7 @@ static CardMotion spin_open(double x, double y)
     return motion_of(keys, ARRAYSIZE(keys), false, 40);
 }
 
-/// 从光标上方落下来，划一道弧翻开，倾角朝另一边。
+// 从光标上方落下来，划一道弧翻开，倾角朝另一边。
 static CardMotion drop_open(double x, double y)
 {
     CardKey keys[] = {
@@ -165,9 +165,9 @@ CardMotion card_motion_shake_in(double cursor_x, double cursor_y)
     }
 }
 
-// ───────────── 边缘呼出和甩回 ─────────────
+/* 边缘呼出和甩回 */
 
-/// 边缘方向上的一帧：out 是沿离开那条边的方向走了多远，across 是沿着这条边偏了多少（DIP）。
+// 边缘方向上的一帧：out 是沿离开那条边的方向走了多远，across 是沿着这条边偏了多少（DIP）。
 typedef struct EdgeStep
 {
     double ms, out, across, scale, angle;
@@ -188,7 +188,7 @@ static EdgeStep step_eased(EdgeStep step, Ease ease)
     return step;
 }
 
-/// 一种走法：d 是起手（甩回时是最后）牌中心离落点有多远（DIP）；写进 steps，返回有几帧。
+// 一种走法：d 是起手（甩回时是最后）牌中心离落点有多远（DIP）；写进 steps，返回有几帧。
 typedef int (*EdgeSteps)(double d, EdgeStep *steps);
 
 static int copy_steps(const EdgeStep *list, int count, EdgeStep *steps)
@@ -197,7 +197,7 @@ static int copy_steps(const EdgeStep *list, int count, EdgeStep *steps)
     return count;
 }
 
-/// 甩出：一路回正，冲过落点几像素，反向偏一点再停稳。
+// 甩出：一路回正，冲过落点几像素，反向偏一点再停稳。
 static int fling(double d, EdgeStep *steps)
 {
     EdgeStep list[] = {
@@ -209,7 +209,7 @@ static int fling(double d, EdgeStep *steps)
     return copy_steps(list, ARRAYSIZE(list), steps);
 }
 
-/// 旋入：转得更多，从略偏上的地方划进来。
+// 旋入：转得更多，从略偏上的地方划进来。
 static int spin_in(double d, EdgeStep *steps)
 {
     EdgeStep list[] = {
@@ -222,7 +222,7 @@ static int spin_in(double d, EdgeStep *steps)
     return copy_steps(list, ARRAYSIZE(list), steps);
 }
 
-/// 滑停：几乎不转，沿直线滑进来，像被桌面摩擦着来回晃两下停住。
+// 滑停：几乎不转，沿直线滑进来，像被桌面摩擦着来回晃两下停住。
 static int slide_stop(double d, EdgeStep *steps)
 {
     EdgeStep list[] = {
@@ -235,7 +235,7 @@ static int slide_stop(double d, EdgeStep *steps)
     return copy_steps(list, ARRAYSIZE(list), steps);
 }
 
-/// 抛起落下：飞行中略微放大像离开了桌面，落下时轻轻一压。
+// 抛起落下：飞行中略微放大像离开了桌面，落下时轻轻一压。
 static int toss_down(double d, EdgeStep *steps)
 {
     EdgeStep list[] = {
@@ -247,7 +247,7 @@ static int toss_down(double d, EdgeStep *steps)
     return copy_steps(list, ARRAYSIZE(list), steps);
 }
 
-/// 甩回：先往里收一下，再甩回那条边。
+// 甩回：先往里收一下，再甩回那条边。
 static int fling_back(double d, EdgeStep *steps)
 {
     EdgeStep list[] = {
@@ -258,7 +258,7 @@ static int fling_back(double d, EdgeStep *steps)
     return copy_steps(list, ARRAYSIZE(list), steps);
 }
 
-/// 左右两边的倾角互为镜像，顶边的倾角减半。
+// 左右两边的倾角互为镜像，顶边的倾角减半。
 static double tilt_of(ScreenEdge edge)
 {
     return edge == EDGE_LEFT ? -1 : edge == EDGE_TOP ? 0.5 : 1;
@@ -266,7 +266,8 @@ static double tilt_of(ScreenEdge edge)
 
 static CardKey edge_key(ScreenEdge edge, double tilt, EdgeStep step)
 {
-    double out_x = edge == EDGE_LEFT ? -1 : edge == EDGE_TOP ? 0 : 1, out_y = edge == EDGE_TOP ? -1 : 0;
+    double out_x = edge == EDGE_LEFT ? -1 : edge == EDGE_TOP ? 0 : 1;
+    double out_y = edge == EDGE_TOP ? -1 : 0;
     // 左右两边沿竖直方向偏，顶边沿水平方向偏。
     double across_x = fabs(out_y), across_y = fabs(out_x);
     CardKey result = key(step.ms, out_x * step.out + across_x * step.across, out_y * step.out + across_y * step.across, step.scale,
@@ -276,12 +277,14 @@ static CardKey edge_key(ScreenEdge edge, double tilt, EdgeStep step)
     return result;
 }
 
-/// 牌中心要沿离开那条边的方向走多远（DIP），转过 angle、放大 grow 倍的牌连同阴影才完全落到工作区外。
+// 牌中心要沿离开那条边的方向走多远（DIP），转过 angle、放大 grow 倍的牌连同阴影才完全落到工作区外。
 static double outside(ScreenEdge edge, RECT target, RECT work, double dpi_scale, double angle, double grow)
 {
     double radians = angle * PI / 180;
-    double half_width = (target.right - target.left) / 2.0 / dpi_scale, half_height = (target.bottom - target.top) / 2.0 / dpi_scale;
-    double center_x = target.left + (target.right - target.left) / 2.0, center_y = target.top + (target.bottom - target.top) / 2.0;
+    double half_width = (target.right - target.left) / 2.0 / dpi_scale;
+    double half_height = (target.bottom - target.top) / 2.0 / dpi_scale;
+    double center_x = target.left + (target.right - target.left) / 2.0;
+    double center_y = target.top + (target.bottom - target.top) / 2.0;
     double across = cos(radians) * half_width + sin(radians) * half_height;
     double down = sin(radians) * half_width + cos(radians) * half_height;
     double gap, extent;
@@ -311,7 +314,27 @@ CardMotion card_motion_edge_in(ScreenEdge edge, RECT target, RECT work, double d
     return edge_motion(edge, tilt, list, steps(d, list));
 }
 
-/// 翻回背面，缩小淡出。
+/* 从观察文件夹的角弹出 */
+
+CardMotion card_motion_peek_pop(RECT target, double dpi_scale, POINT from, double from_width, double from_height, double from_angle, ScreenEdge edge)
+{
+    double width = (target.right - target.left) / dpi_scale;
+    double height = (target.bottom - target.top) / dpi_scale;
+    double x = (from.x - (target.left + target.right) / 2.0) / dpi_scale;
+    double y = (from.y - (target.top + target.bottom) / 2.0) / dpi_scale;
+    // 起手和角一样大（按面积算，两者长宽比不同）。
+    double scale = width > 0 && height > 0 ? fmin(1, sqrt(from_width * from_height / (width * height))) : 0.3;
+    // 像轮子一样往外滚：从右边出来逆时针转，从左边出来顺时针转，最后多转一点再回来。
+    double turn = edge == EDGE_LEFT ? 360 : -360, over = edge == EDGE_LEFT ? 6 : -6;
+    CardKey keys[] = {
+        eased(key(0, x, y, scale, from_angle, 0), EASE_BEZIER_OF(0.2, 0.55, 0.3, 1)),
+        eased(key(440, 0, 0, 1.025, turn + over, 0), EASE_IN_OUT),
+        key(540, 0, 0, 1, turn, 0),
+    };
+    return motion_of(keys, ARRAYSIZE(keys), false, 90);
+}
+
+// 翻回背面，缩小淡出。
 static CardMotion flip_away(bool horizontal_axis)
 {
     CardKey last = key(280, 0, 16, 0.72, 4, 180);
@@ -335,7 +358,7 @@ CardMotion card_motion_exit(ScreenEdge edge, bool horizontal_axis, RECT target, 
     return edge_motion(edge, tilt, list, fling_back(d, list));
 }
 
-// ───────────── 牌的窗口 ─────────────
+/* 牌的窗口 */
 // 透明、置顶、不抢焦点的窗口里画一张牌：正面是置物架的截图，背面是牌背，按关键帧移动、转动和翻面。
 // 窗口只盖住牌经过的范围并限制在工作区内，牌从屏幕外进来时，伸出工作区的部分自然被窗口裁掉。
 // 窗口不接收拖放：动画期间在牌上松手什么也不会发生，不会落进下面的程序。
@@ -344,11 +367,11 @@ CardMotion card_motion_exit(ScreenEdge edge, bool horizontal_axis, RECT target, 
 typedef enum CardStage
 {
     STAGE_IDLE,
-    /// 刚显示，先隐着身等第一帧画好，再以画好的样子现身：上次隐藏前留下的旧画面、改了大小后还没画的部分都不会闪出来。
-    /// 离场时置物架在牌现身的同一刻隐身，中间不会空一帧，两层阴影也不会叠在一起。
+    // 刚显示，先隐着身等第一帧画好，再以画好的样子现身：上次隐藏前留下的旧画面、改了大小后还没画的部分都不会闪出来。
+    // 离场时置物架在牌现身的同一刻隐身，中间不会空一帧，两层阴影也不会叠在一起。
     STAGE_SHOWING,
     STAGE_PLAYING,
-    /// 播完后再停留两帧，盖住置物架现身前的那一帧。
+    // 播完后再停留两帧，盖住置物架现身前的那一帧。
     STAGE_LINGERING
 } CardStage;
 
@@ -382,7 +405,7 @@ void window_set_cloaked(HWND window, bool cloaked)
     BOOL value = cloaked;
     DwmSetWindowAttribute(window, DWMWA_CLOAK, &value, sizeof(value));
 #else
-    // Wayland 没有隐身属性，Linux 后端用 0 透明度顶替（见 ui_window_set_cloaked）。
+    // Wayland 没有隐身属性，Linux 后端照常推进动画、只是画成全透明（见 ui_window_set_cloaked）。
     ui_window_set_cloaked(window, cloaked);
 #endif
 }
@@ -392,7 +415,7 @@ static GfxRect inset(GfxRect rect, float by)
     return (GfxRect){ rect.left + by, rect.top + by, rect.right - by, rect.bottom - by };
 }
 
-/// 按姿态摆放：先绕中心压扁或放大、再转动，最后移到落点加偏移处；翻过侧面后换成另一面。
+// 按姿态摆放：先绕中心压扁或放大、再转动，最后移到落点加偏移处；翻过侧面后换成另一面。
 static void card_paint(UiWindow *window, void *context, double time)
 {
     (void)time;
@@ -581,24 +604,33 @@ void shelf_card_prewarm(void)
     idle_cards = card;
 }
 
-/// 窗口的范围：盖住每一帧牌的外接矩形（按转角和翻面时最大的放大量估算），再留出阴影，限制在 area 内。
+// 窗口的范围：盖住每一帧牌的外接矩形（按转角和翻面时最大的放大量估算），再留出阴影，限制在 area 内。
+// 逐帧取样而不是只看关键帧：转一整圈时中间斜着的那几帧比两头都宽。
 static RECT card_bounds(RECT target, RECT area, double dpi_scale, const CardMotion *motion)
 {
-    double center_x = target.left + (target.right - target.left) / 2.0, center_y = target.top + (target.bottom - target.top) / 2.0;
-    double half_width = (target.right - target.left) / 2.0, half_height = (target.bottom - target.top) / 2.0;
-    double left = target.left, top = target.top, right = target.right, bottom = target.bottom;
-    for (int index = 0; index < motion->count; index++)
+    double center_x = target.left + (target.right - target.left) / 2.0;
+    double center_y = target.top + (target.bottom - target.top) / 2.0;
+    double half_width = (target.right - target.left) / 2.0;
+    double half_height = (target.bottom - target.top) / 2.0;
+    double left = target.left;
+    double top = target.top;
+    double right = target.right;
+    double bottom = target.bottom;
+    double duration = card_motion_duration(motion);
+    for (double ms = 0;; ms += 8)
     {
-        const CardKey *key = &motion->keys[index];
-        double angle = fabs(key->angle) * PI / 180;
-        double grow = key->scale * CARD_LIFT;
-        double extent_x = (cos(angle) * half_width + sin(angle) * half_height) * grow;
-        double extent_y = (sin(angle) * half_width + cos(angle) * half_height) * grow;
-        double x = center_x + key->x * dpi_scale, y = center_y + key->y * dpi_scale;
+        CardKey key = card_motion_at(motion, fmin(ms, duration));
+        double cosine = fabs(cos(key.angle * PI / 180));
+        double sine = fabs(sin(key.angle * PI / 180));
+        double grow = key.scale * CARD_LIFT;
+        double extent_x = (cosine * half_width + sine * half_height) * grow;
+        double extent_y = (sine * half_width + cosine * half_height) * grow;
+        double x = center_x + key.x * dpi_scale, y = center_y + key.y * dpi_scale;
         left = fmin(left, x - extent_x);
         right = fmax(right, x + extent_x);
         top = fmin(top, y - extent_y);
         bottom = fmax(bottom, y + extent_y);
+        if (ms >= duration) break;
     }
     double room = SHADOW_ROOM * dpi_scale;
     RECT bounds = { (LONG)fmax(area.left, floor(left - room)), (LONG)fmax(area.top, floor(top - room)), (LONG)fmin(area.right, ceil(right + room)),

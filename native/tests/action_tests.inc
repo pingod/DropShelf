@@ -1,4 +1,4 @@
-// 第 5 步（快速操作）的测试，对应 C# 版 FileActionTests 里的各项（剪贴板的两项不测，免得改掉正在用的剪贴板）。由 tests.c 引入。
+// 快速操作测试（跳过剪贴板项以避免影响系统剪贴板），由 tests.c 引入。
 
 static char *read_all(const wchar_t *path)
 {
@@ -24,7 +24,7 @@ static void make_junction(const wchar_t *link, const wchar_t *target)
     _wsystem(command);
 }
 
-/// 一张满是杂色的 PNG（压不小），用 WIC 写出来。
+// 一张满是杂色的 PNG（压不小），用 WIC 写出来。
 static bool write_noisy_png(const wchar_t *path, UINT width, UINT height)
 {
     IWICImagingFactory *factory = NULL;
@@ -59,7 +59,7 @@ static bool write_noisy_png(const wchar_t *path, UINT width, UINT height)
     return SUCCEEDED(result);
 }
 
-/// 图片的容器格式和尺寸。
+// 图片的容器格式和尺寸。
 static bool image_info(const wchar_t *path, GUID *container, UINT *width, UINT *height)
 {
     IWICImagingFactory *factory = NULL;
@@ -83,7 +83,7 @@ static long long size_of(const wchar_t *path)
     return size;
 }
 
-// ───────────── 复制和移动 ─────────────
+/* 复制和移动 */
 
 static void test_file_operations(void)
 {
@@ -299,7 +299,7 @@ static void test_file_operations(void)
     free(moved_file);
 }
 
-// ───────────── 压缩和解压 ─────────────
+/* 压缩和解压 */
 
 static void write_zip(const wchar_t *path, const char *const *names, const char *const *contents, int count)
 {
@@ -489,7 +489,7 @@ static void test_archive(void)
     free(root_entry);
 }
 
-/// 已经压缩过的内容（视频、照片、压缩包）原样存入，能压小的照常压缩；解压出来都和原来一样。
+// 已经压缩过的内容（视频、照片、压缩包）原样存入，能压小的照常压缩；解压出来都和原来一样。
 static void test_archive_already_compressed(void)
 {
     wchar_t *folder = test_folder(L"archive-stored");
@@ -580,7 +580,7 @@ static void test_archive_already_compressed(void)
     free(folder);
 }
 
-// ───────────── 图片 ─────────────
+/* 图片 */
 
 static void test_image_tools(void)
 {
@@ -658,7 +658,7 @@ static void test_image_tools(void)
     if (SUCCEEDED(com)) CoUninitialize();
 }
 
-// ───────────── 操作本身 ─────────────
+/* 操作本身 */
 
 typedef struct ActionWait
 {
@@ -746,8 +746,8 @@ static void run_on_model(ShelfModel *model, const QuickAction *action, ModelWait
     pump_until(&wait->done, 20000);
 }
 
-/// 超过 260 个字符的路径：建文件夹、读写、统计大小、复制、移动、压缩和解压、图片转换、删除都照常工作。
-/// 测试程序没有声明支持长路径，靠的是 path_for_io 加上的 \\?\。
+// 超过 260 个字符的路径：建文件夹、读写、统计大小、复制、移动、压缩和解压、图片转换、删除都照常工作。
+// 测试程序没有声明支持长路径，靠的是 path_for_io 加上的 \\?\。
 static void test_long_paths(void)
 {
     HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
@@ -1065,50 +1065,3 @@ static void test_quick_actions(void)
     if (SUCCEEDED(ole)) OleUninitialize();
 }
 
-// ───────────── 置物架上的快速操作 ─────────────
-
-static void test_shelf_actions(void)
-{
-    language_set_mode(LANGUAGE_CHINESE);
-    HRESULT ole = OleInitialize(NULL);
-    task_initialize();
-    ShelfWindow *shelf = shelves_open_at((POINT){ 500, 400 }, false, false, EDGE_NONE);
-    CHECK(shelf != NULL, "没有打开置物架");
-    if (shelf)
-    {
-        float collapsed_width, collapsed_height;
-        shelf_target_size(shelf, false, &collapsed_width, &collapsed_height);
-        CHECK(shelf->actions.count == app_settings()->quick_action_layout, "置物架上的快速操作数量和设置不一致");
-        if (shelf->actions.count > 0)
-        {
-            // 窗口底部是按钮栏，按钮均分宽度；拖入时卡片从按钮栏的位置向上展开。
-            shelf_layout(shelf);
-            const ShelfLayout *layout = &shelf->layout;
-            CHECK(fabsf(layout->body.bottom - (layout->height - 52)) < 0.01f && layout->action_buttons[0].bottom == layout->height - 8,
-                "按钮栏的位置不对");
-            CHECK(fabsf(layout->tiles_host.top - (layout->height - SHELF_ACTION_BAR_HEIGHT)) < 0.01f, "卡片收起时应和按钮栏一样高");
-            shelf_reset_tiles(shelf);
-            shelf_set_hovered_action(shelf, 0, true);
-            CHECK(shelf->tile_highlight[0].value == 1 && shelf->frame_opacity.value < 0.5, "拖到卡片上时没有高亮");
-            shelf_set_hovered_action(shelf, -1, true);
-            CHECK(shelf->tile_highlight[0].value == 0 && shelf->frame_opacity.value == 1, "离开卡片后没有恢复");
-        }
-        // 生成的新文件放进旁边的新置物架。
-        wchar_t *folder = test_folder(L"shelf-actions");
-        wchar_t *made = test_file(folder, L"made.zip", "zip");
-        StrList paths = {0};
-        strlist_add(&paths, made);
-        // 交出新文件的置物架上已经有东西（用过了），不会被当成空的复用。
-        shelf->model->has_interacted = true;
-        int before = shelves_open_count();
-        shelves_open_beside(shelf, &paths);
-        CHECK(shelves_open_count() == before + 1, "没有在旁边打开新的置物架");
-        strlist_clear(&paths);
-        free(made);
-        free(folder);
-        pump_for(300);
-    }
-    shelves_close_all();
-    pump_for(100);
-    if (SUCCEEDED(ole)) OleUninitialize();
-}

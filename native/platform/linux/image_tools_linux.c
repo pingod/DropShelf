@@ -66,7 +66,7 @@ wchar_t *image_format_limit(long long maximum_bytes)
     return wcs_dup(text);
 }
 
-// ───────────── 读取 ─────────────
+/* 读取 */
 
 static bool is_file(const wchar_t *path)
 {
@@ -89,7 +89,7 @@ static bool file_size_of(const wchar_t *path, long long *size)
     return ok;
 }
 
-/// 读入图片，按 EXIF 方向转正；像素太多时在解码时缩小。
+// 读入图片，按 EXIF 方向转正；像素太多时在解码时缩小。
 static GdkPixbuf *load_image(const wchar_t *source, long long maximum_pixels)
 {
     char *native = utf8_from_wide(source, NULL);
@@ -101,7 +101,8 @@ static GdkPixbuf *load_image(const wchar_t *source, long long maximum_pixels)
         (long long)width * height > maximum_pixels)
     {
         double ratio = sqrt((double)maximum_pixels / ((double)width * (double)height));
-        int scaled_width = (int)(width * ratio), scaled_height = (int)(height * ratio);
+        int scaled_width = (int)(width * ratio);
+        int scaled_height = (int)(height * ratio);
         if (scaled_width < 1) scaled_width = 1;
         if (scaled_height < 1) scaled_height = 1;
         image = gdk_pixbuf_new_from_file_at_scale(native, scaled_width, scaled_height, TRUE, &error);
@@ -122,7 +123,7 @@ static GdkPixbuf *load_image(const wchar_t *source, long long maximum_pixels)
     return image;
 }
 
-/// JPEG 不支持透明：先铺一层白底。
+// JPEG 不支持透明：先铺一层白底。
 static GdkPixbuf *flatten_for_jpeg(GdkPixbuf *image)
 {
     if (!gdk_pixbuf_get_has_alpha(image)) return g_object_ref(image);
@@ -134,16 +135,17 @@ static GdkPixbuf *flatten_for_jpeg(GdkPixbuf *image)
     return flat;
 }
 
-// ───────────── 编码 ─────────────
+/* 编码 */
 
-/// 编码成 JPEG（quality 1–100）或 PNG（quality < 0）。返回 g_malloc 的字节，调用方 g_free。
+// 编码成 JPEG（quality 1–100）或 PNG（quality < 0）。返回 g_malloc 的字节，调用方 g_free。
 static guchar *encode_image(GdkPixbuf *image, int quality, gsize *size)
 {
     *size = 0;
     guchar *buffer = NULL;
     GError *error = NULL;
     gboolean ok;
-    if (quality < 0) ok = gdk_pixbuf_save_to_bufferv(image, (gchar **)&buffer, size, "png", NULL, NULL, &error);
+    if (quality < 0)
+        ok = gdk_pixbuf_save_to_bufferv(image, (gchar **)&buffer, size, "png", NULL, NULL, &error);
     else
     {
         GdkPixbuf *flat = flatten_for_jpeg(image);
@@ -192,7 +194,7 @@ static long long probe_quality(void *context, int quality)
     return (long long)probe->candidate_size;
 }
 
-/// 找出不超过上限的最高画质；最低画质仍然过大时按比例缩小后重试。和 Windows 版同样的策略。
+// 找出不超过上限的最高画质；最低画质仍然过大时按比例缩小后重试。和 Windows 版同样的策略。
 static guchar *encode_within_limit(GdkPixbuf *image, long long maximum_bytes, gsize *result_size)
 {
     GdkPixbuf *current = g_object_ref(image);
@@ -240,9 +242,12 @@ static guchar *encode_within_limit(GdkPixbuf *image, long long maximum_bytes, gs
         double ratio = sqrt((double)maximum_bytes / (double)low_length) * 0.92;
         if (ratio < 0.2) ratio = 0.2;
         if (ratio > 0.92) ratio = 0.92;
-        int width = gdk_pixbuf_get_width(current), height = gdk_pixbuf_get_height(current);
-        if ((width * ratio < MINIMUM_EDGE && height * ratio < MINIMUM_EDGE) || width * ratio < 1 || height * ratio < 1) break;
-        int scaled_width = (int)lround(width * ratio), scaled_height = (int)lround(height * ratio);
+        int width = gdk_pixbuf_get_width(current);
+        int height = gdk_pixbuf_get_height(current);
+        if ((width * ratio < MINIMUM_EDGE && height * ratio < MINIMUM_EDGE) || width * ratio < 1 || height * ratio < 1)
+            break;
+        int scaled_width = (int)lround(width * ratio);
+        int scaled_height = (int)lround(height * ratio);
         if (scaled_width < 1) scaled_width = 1;
         if (scaled_height < 1) scaled_height = 1;
         GdkPixbuf *scaled = gdk_pixbuf_scale_simple(current, scaled_width, scaled_height, GDK_INTERP_BILINEAR);
@@ -260,9 +265,9 @@ static guchar *encode_within_limit(GdkPixbuf *image, long long maximum_bytes, gs
     return found;
 }
 
-// ───────────── 保存 ─────────────
+/* 保存 */
 
-/// 先写临时文件再改名，不会留下写了一半的文件。
+// 先写临时文件再改名，不会留下写了一半的文件。
 static bool save_bytes(const unsigned char *bytes, size_t size, const wchar_t *directory, const wchar_t *output)
 {
     wchar_t *temporary = path_available(directory, L".dropshelf-image", L".tmp");
@@ -295,14 +300,15 @@ static wchar_t *output_directory_for(const wchar_t *source, const wchar_t *reque
     return directory;
 }
 
-// ───────────── 对外接口 ─────────────
+/* 对外接口 */
 
 ImageStatus image_compress(const wchar_t *source, long long maximum_bytes, const wchar_t *output_directory, wchar_t **output)
 {
     *output = NULL;
     if (!is_file(source) || !image_is_path(source)) return IMAGE_NOT_IMAGE;
     long long size = 0;
-    if (file_size_of(source, &size) && size <= maximum_bytes && widely_supported(source)) return IMAGE_ALREADY;
+    if (file_size_of(source, &size) && size <= maximum_bytes && widely_supported(source))
+        return IMAGE_ALREADY;
     GdkPixbuf *image = load_image(source, COMPRESS_MAXIMUM_PIXELS);
     gsize encoded_size = 0;
     guchar *encoded = image ? encode_within_limit(image, maximum_bytes, &encoded_size) : NULL;
@@ -310,7 +316,8 @@ ImageStatus image_compress(const wchar_t *source, long long maximum_bytes, const
     if (encoded && (long long)encoded_size <= maximum_bytes)
     {
         wchar_t *directory = output_directory_for(source, output_directory);
-        wchar_t *stem = path_file_stem(source), *limit = image_format_limit(maximum_bytes);
+        wchar_t *stem = path_file_stem(source);
+        wchar_t *limit = image_format_limit(maximum_bytes);
         WStr base = {0};
         wstr_appendf(&base, L"%ls-%ls", stem, limit);
         wchar_t *target = directory ? path_available(directory, base.data, L".jpg") : NULL;

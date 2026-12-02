@@ -23,7 +23,7 @@ template <typename T> static void release(T *&pointer)
     pointer = nullptr;
 }
 
-// ───────────── 设备 ─────────────
+/* 设备 */
 
 static ID3D11Device *d3d_device;
 static IDXGIDevice *dxgi_device;
@@ -32,21 +32,21 @@ static ID2D1Device *d2d_device;
 static ID2D1DeviceContext *context;
 static ID2D1SolidColorBrush *brush;
 static ID2D1Effect *shadow_effect;
-/// 另一个设备上下文，专门在画别的东西的同时画阴影的模板（见下面“阴影”一节）；和 context 在同一个设备上，画出的位图两边都能用。
+// 另一个设备上下文，专门在画别的东西的同时画阴影的模板（见下面“阴影”一节）；和 context 在同一个设备上，画出的位图两边都能用。
 static ID2D1DeviceContext *template_context;
 static ID2D1SolidColorBrush *template_brush;
 static ID2D1Effect *template_shadow;
 static IDWriteFactory *dwrite_factory;
 static IDCompositionDevice *composition;
 
-/// 设备每重建一次加一；各窗口的画面发现自己是旧设备上建的，就跟着重建。
+// 设备每重建一次加一；各窗口的画面发现自己是旧设备上建的，就跟着重建。
 static unsigned device_generation;
 static GfxSurface *drawing;     // 正在画的画面，gfx_begin 和 gfx_end 之间不为空
 
-/// 界面线程：Direct2D 的工厂是单线程的，设备和它建出来的东西只能在这个线程上用和释放。
+// 界面线程：Direct2D 的工厂是单线程的，设备和它建出来的东西只能在这个线程上用和释放。
 static DWORD ui_thread;
 
-// ───────────── 等界面线程释放的位图 ─────────────
+/* 等界面线程释放的位图 */
 // 图片的最后一个引用可能在别的线程上放掉（图片处理线程的缩略图缓存满了换掉旧的）。那时显卡上的位图不能当场释放：
 // 界面线程可能正用同一个设备在画。先记在这里，界面线程下次开始画时一起释放。
 
@@ -72,7 +72,7 @@ static void retire_bitmap(ID2D1Bitmap1 *bitmap)
     ReleaseSRWLockExclusive(&retired_lock);
 }
 
-/// 只在界面线程调用。
+// 只在界面线程调用。
 static void release_retired_bitmaps(void)
 {
     if (retired_count == 0) return;
@@ -138,9 +138,11 @@ static bool create_device_resources(void)
             D3D11_SDK_VERSION, &d3d_device, nullptr, nullptr);
     if (SUCCEEDED(result)) result = d3d_device->QueryInterface(__uuidof(IDXGIDevice), (void **)&dxgi_device);
     if (SUCCEEDED(result)) result = d2d_factory->CreateDevice(dxgi_device, &d2d_device);
-    if (SUCCEEDED(result)) result = d2d_device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &context);
+    if (SUCCEEDED(result))
+        result = d2d_device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &context);
     if (SUCCEEDED(result)) result = context->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0, 1), &brush);
-    if (SUCCEEDED(result)) result = DCompositionCreateDevice(dxgi_device, __uuidof(IDCompositionDevice), (void **)&composition);
+    if (SUCCEEDED(result))
+        result = DCompositionCreateDevice(dxgi_device, __uuidof(IDCompositionDevice), (void **)&composition);
     if (FAILED(result))
     {
         log_error(L"创建显卡设备失败\r\nHRESULT 0x%08lX", (unsigned long)result);
@@ -188,7 +190,7 @@ bool gfx_initialize(void)
     return create_device_resources();
 }
 
-// ───────────── 窗口的画面 ─────────────
+/* 窗口的画面 */
 
 static void release_surface_resources(GfxSurface *surface)
 {
@@ -235,7 +237,8 @@ static HRESULT create_swap_chain(GfxSurface *surface, int width, int height)
         description.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
         result = factory->CreateSwapChainForComposition(dxgi_device, &description, nullptr, &surface->swap_chain);
     }
-    if (SUCCEEDED(result)) result = composition->CreateTargetForHwnd(surface->window, TRUE, &surface->composition_target);
+    if (SUCCEEDED(result))
+        result = composition->CreateTargetForHwnd(surface->window, TRUE, &surface->composition_target);
     if (SUCCEEDED(result)) result = composition->CreateVisual(&surface->visual);
     if (SUCCEEDED(result)) result = surface->visual->SetContent(surface->swap_chain);
     if (SUCCEEDED(result)) result = surface->composition_target->SetRoot(surface->visual);
@@ -245,7 +248,7 @@ static HRESULT create_swap_chain(GfxSurface *surface, int width, int height)
     return result;
 }
 
-/// 让画面的大小与窗口一致，并准备好可以画的位图。
+// 让画面的大小与窗口一致，并准备好可以画的位图。
 static bool prepare_surface(GfxSurface *surface, int width, int height, float dpi)
 {
     if (surface->generation != device_generation)
@@ -302,8 +305,8 @@ struct CachedFormat
 static CachedFormat format_cache[FORMAT_CACHE_SIZE];
 static int format_count;
 
-/// 排好的文字留着下次用：同样的文字每一帧都要量、要画，每次现排一遍要做字形分析，一帧上百段文字时很慢。
-/// 按文字和样式分组，每组四个，满了换掉最久没用的。
+// 排好的文字留着下次用：同样的文字每一帧都要量、要画，每次现排一遍要做字形分析，一帧上百段文字时很慢。
+// 按文字和样式分组，每组四个，满了换掉最久没用的。
 #define LAYOUT_CACHE_SETS 128
 #define LAYOUT_CACHE_WAYS 4
 
@@ -339,12 +342,12 @@ void gfx_release_text_cache(void)
     if (!drawing) layout_cache_clear();
 }
 
-/// 变换的栈：gfx_push_transform 叠加，gfx_pop_transform 还原。
+// 变换的栈：gfx_push_transform 叠加，gfx_pop_transform 还原。
 #define TRANSFORM_STACK_SIZE 16
 static D2D1_MATRIX_3X2_F transform_stack[TRANSFORM_STACK_SIZE];
 static int transform_depth;
 
-/// 层的栈：每层是否真的交给了 Direct2D（省掉的层弹出时也不弹）。
+// 层的栈：每层是否真的交给了 Direct2D（省掉的层弹出时也不弹）。
 #define LAYER_STACK_SIZE 32
 static bool layer_pushed[LAYER_STACK_SIZE];
 static int layer_depth;
@@ -387,7 +390,7 @@ bool gfx_end(GfxSurface *surface)
     return false;
 }
 
-// ───────────── 画进图片（诊断和测试用） ─────────────
+/* 画进图片（诊断和测试用） */
 
 static GfxSurface image_surface;    // 只用来标记“正在画图片”
 static ID2D1Bitmap1 *image_target;
@@ -400,7 +403,8 @@ bool gfx_begin_image(int width, int height, float dpi)
     release_retired_bitmaps();
     D2D1_BITMAP_PROPERTIES1 properties = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), dpi, dpi);
-    if (FAILED(context->CreateBitmap(D2D1::SizeU((UINT32)width, (UINT32)height), nullptr, 0, &properties, &image_target))) return false;
+    if (FAILED(context->CreateBitmap(D2D1::SizeU((UINT32)width, (UINT32)height), nullptr, 0, &properties, &image_target)))
+        return false;
     image_width = width;
     image_height = height;
     image_dpi = dpi;
@@ -428,7 +432,8 @@ bool gfx_end_image(const wchar_t *path)
     IWICBitmapEncoder *encoder = nullptr;
     IWICBitmapFrameEncode *frame = nullptr;
     IWICImageEncoder *image_encoder = nullptr;
-    if (SUCCEEDED(result)) result = CoCreateInstance(CLSID_WICImagingFactory2, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory2), (void **)&factory);
+    if (SUCCEEDED(result))
+        result = CoCreateInstance(CLSID_WICImagingFactory2, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory2), (void **)&factory);
     if (SUCCEEDED(result)) result = factory->CreateStream(&stream);
     if (SUCCEEDED(result)) result = stream->InitializeFromFilename(path, GENERIC_WRITE);
     if (SUCCEEDED(result)) result = factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder);
@@ -456,7 +461,7 @@ bool gfx_end_image(const wchar_t *path)
     return SUCCEEDED(result);
 }
 
-/// 结束画到图片，把画好的位图（在显卡上）复制到一张处理器能读的位图并映射出来，交给 read 抄走。
+// 结束画到图片，把画好的位图（在显卡上）复制到一张处理器能读的位图并映射出来，交给 read 抄走。
 static bool read_image(void (*read)(const D2D1_MAPPED_RECT *mapped, void *data), void *data, const wchar_t *failure)
 {
     if (drawing != &image_surface) return false;
@@ -466,7 +471,8 @@ static bool read_image(void (*read)(const D2D1_MAPPED_RECT *mapped, void *data),
     ID2D1Bitmap1 *readable = nullptr;
     D2D1_BITMAP_PROPERTIES1 properties = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), image_dpi, image_dpi);
-    if (SUCCEEDED(result)) result = context->CreateBitmap(D2D1::SizeU((UINT32)image_width, (UINT32)image_height), nullptr, 0, &properties, &readable);
+    if (SUCCEEDED(result))
+        result = context->CreateBitmap(D2D1::SizeU((UINT32)image_width, (UINT32)image_height), nullptr, 0, &properties, &readable);
     if (SUCCEEDED(result)) result = readable->CopyFromBitmap(nullptr, image_target, nullptr);
     D2D1_MAPPED_RECT mapped = {};
     if (SUCCEEDED(result)) result = readable->Map(D2D1_MAP_OPTIONS_READ, &mapped);
@@ -517,7 +523,7 @@ GfxImage *gfx_end_image_capture(void)
     return image;
 }
 
-// ───────────── 图片 ─────────────
+/* 图片 */
 
 struct GfxImage
 {
@@ -562,7 +568,8 @@ GfxImage *gfx_image_from_icon(HICON icon)
     {
         unsigned char *pixels = (unsigned char *)malloc((size_t)width * height * 4);
         if (!pixels) abort();
-        if (SUCCEEDED(converter->CopyPixels(nullptr, width * 4, width * height * 4, pixels))) image = gfx_image_create(pixels, (int)width, (int)height, (int)width * 4);
+        if (SUCCEEDED(converter->CopyPixels(nullptr, width * 4, width * height * 4, pixels)))
+            image = gfx_image_create(pixels, (int)width, (int)height, (int)width * 4);
         free(pixels);
     }
     release(converter);
@@ -651,7 +658,7 @@ void gfx_shutdown(void)
     release(d2d_factory);
 }
 
-// ───────────── 变换 ─────────────
+/* 变换 */
 
 GfxMatrix gfx_matrix_identity(void)
 {
@@ -713,7 +720,7 @@ void gfx_pop_transform(void)
     context->SetTransform(transform_stack[--transform_depth]);
 }
 
-// ───────────── 图形 ─────────────
+/* 图形 */
 
 static ID2D1SolidColorBrush *use_color(Color color)
 {
@@ -802,7 +809,8 @@ void gfx_arc(float center_x, float center_y, float radius, float start_degrees, 
     if (FAILED(d2d_factory->CreatePathGeometry(&path))) return;
     if (SUCCEEDED(path->Open(&sink)))
     {
-        float start = start_degrees * 3.14159265358979f / 180.0f, end = (start_degrees + sweep_degrees) * 3.14159265358979f / 180.0f;
+        float start = start_degrees * 3.14159265358979f / 180.0f;
+        float end = (start_degrees + sweep_degrees) * 3.14159265358979f / 180.0f;
         sink->BeginFigure(D2D1::Point2F(center_x + radius * cosf(start), center_y + radius * sinf(start)), D2D1_FIGURE_BEGIN_HOLLOW);
         sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(center_x + radius * cosf(end), center_y + radius * sinf(end)), D2D1::SizeF(radius, radius), 0,
             sweep_degrees > 0 ? D2D1_SWEEP_DIRECTION_CLOCKWISE : D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
@@ -833,7 +841,7 @@ void gfx_line(float x1, float y1, float x2, float y2, Color color, float width)
     context->DrawLine(D2D1::Point2F(x1, y1), D2D1::Point2F(x2, y2), use_color(color), width);
 }
 
-// ───────────── 阴影 ─────────────
+/* 阴影 */
 // 阴影要做一次高斯模糊，每帧每个阴影现算一遍很费显卡，模糊用的中间位图也会被驱动留着不还。
 // 圆角矩形的阴影可以按九宫格拼：四个角各是一块固定的图，四条边沿着边的方向处处相同、拉长即可，中间是纯色。
 // 所以只要按圆角、模糊半径、颜色和像素比例画一次“模板”（一个刚好够拼的小圆角矩形的阴影），之后每次贴九块图。
@@ -875,11 +883,12 @@ int gfx_shadow_template_count(void)
 {
     int count = 0;
     for (int index = 0; index < SHADOW_TEMPLATES; index++)
-        if (shadow_templates[index].bitmap && shadow_templates[index].generation == device_generation) count++;
+        if (shadow_templates[index].bitmap && shadow_templates[index].generation == device_generation)
+            count++;
     return count;
 }
 
-/// 在模板用的上下文里画出这个阴影模板：先把圆角矩形录进命令列表，再交给阴影效果画进一张位图。
+// 在模板用的上下文里画出这个阴影模板：先把圆角矩形录进命令列表，再交给阴影效果画进一张位图。
 static ID2D1Bitmap1 *draw_shadow_template(float radius, float blur, float scale, Color color, int pad, int corner)
 {
     int side = 2 * corner + SHADOW_MIDDLE;
@@ -959,7 +968,7 @@ static ShadowTemplate *shadow_template(float radius, float blur, float scale, Co
     return oldest;
 }
 
-/// 每次现算阴影：模板用不了时（太小、拼不开或者模板画不出来）。
+// 每次现算阴影：模板用不了时（太小、拼不开或者模板画不出来）。
 static void draw_shadow_effect(GfxRect rect, float radius, float blur, float offset_x, float offset_y, Color color)
 {
     if (!shadow_effect && FAILED(context->CreateEffect(CLSID_D2D1Shadow, &shadow_effect))) return;
@@ -1010,7 +1019,8 @@ void gfx_shadow(GfxRect rect, float radius, float blur, float offset_x, float of
     float width = rect.right - rect.left, height = rect.bottom - rect.top;
     int corner = (int)ceilf((radius + blur) * scale) + 1;
     // 矩形要够大，四个角才拼得开。
-    if (width * scale >= 2 * corner && height * scale >= 2 * corner) entry = shadow_template(radius, blur, scale, color);
+    if (width * scale >= 2 * corner && height * scale >= 2 * corner)
+        entry = shadow_template(radius, blur, scale, color);
     if (!entry)
     {
         draw_shadow_effect(rect, radius, blur, offset_x, offset_y, color);
@@ -1019,10 +1029,14 @@ void gfx_shadow(GfxRect rect, float radius, float blur, float offset_x, float of
 
     // 九块的分界：目标在 DIP（经过当前变换），来源在模板的像素。
     float unit = 1.0f / scale;
-    float left = rect.left + offset_x, top = rect.top + offset_y, right = rect.right + offset_x, bottom = rect.bottom + offset_y;
+    float left = rect.left + offset_x;
+    float top = rect.top + offset_y;
+    float right = rect.right + offset_x;
+    float bottom = rect.bottom + offset_y;
     float xs[4] = { left - entry->pad * unit, left + entry->corner * unit, right - entry->corner * unit, right + entry->pad * unit };
     float ys[4] = { top - entry->pad * unit, top + entry->corner * unit, bottom - entry->corner * unit, bottom + entry->pad * unit };
-    float near_edge = (float)(entry->pad + entry->corner), far_edge = near_edge + SHADOW_MIDDLE;
+    float near_edge = (float)(entry->pad + entry->corner);
+    float far_edge = near_edge + SHADOW_MIDDLE;
     float size = far_edge + entry->pad + entry->corner;
     float us[4] = { 0, near_edge, far_edge, size };
     // 九块贴在一起：不抗锯齿，相邻两块的接缝就不会因为各自的半透明边缘透出一条细线；最外圈本来就几乎全透明。
@@ -1065,7 +1079,8 @@ void gfx_push_layer(GfxRect rect, float radius, float opacity)
     {
         bounds = to_rect(rect);
         ID2D1RoundedRectangleGeometry *rounded = nullptr;
-        if (radius > 0 && SUCCEEDED(d2d_factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(bounds, radius, radius), &rounded))) mask = rounded;
+        if (radius > 0 && SUCCEEDED(d2d_factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(bounds, radius, radius), &rounded)))
+            mask = rounded;
     }
     context->PushLayer(D2D1::LayerParameters1(bounds, mask, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), opacity), nullptr);
     release(mask);
@@ -1108,7 +1123,7 @@ bool gfx_matrix_invert(GfxMatrix matrix, GfxMatrix *inverse)
     return true;
 }
 
-// ───────────── 渐变和路径 ─────────────
+/* 渐变和路径 */
 
 static ID2D1GradientStopCollection *make_stops(const GfxStop *stops, int count)
 {
@@ -1152,7 +1167,7 @@ void gfx_fill_rect_linear(GfxRect rect, float x1, float y1, float x2, float y2, 
     release(collection);
 }
 
-/// 上面两个角半径为 top、下面两个角为 bottom 的圆角矩形路径；open_top 时不画上沿（描边用）。
+// 上面两个角半径为 top、下面两个角为 bottom 的圆角矩形路径；open_top 时不画上沿（描边用）。
 static ID2D1PathGeometry *corner_path(D2D1_RECT_F rect, float top, float bottom, bool open_top, bool filled)
 {
     float width = rect.right - rect.left, height = rect.bottom - rect.top;
@@ -1181,22 +1196,28 @@ static ID2D1PathGeometry *corner_path(D2D1_RECT_F rect, float top, float bottom,
     {
         sink->BeginFigure(D2D1::Point2F(rect.left + top, rect.top), begin);
         sink->AddLine(D2D1::Point2F(rect.right - top, rect.top));
-        if (top > 0) sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(rect.right, rect.top + top), D2D1::SizeF(top, top), 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+        if (top > 0)
+            sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(rect.right, rect.top + top), D2D1::SizeF(top, top), 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
         sink->AddLine(D2D1::Point2F(rect.right, rect.bottom - bottom));
-        if (bottom > 0) sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(rect.right - bottom, rect.bottom), D2D1::SizeF(bottom, bottom), 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+        if (bottom > 0)
+            sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(rect.right - bottom, rect.bottom), D2D1::SizeF(bottom, bottom), 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
         sink->AddLine(D2D1::Point2F(rect.left + bottom, rect.bottom));
-        if (bottom > 0) sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(rect.left, rect.bottom - bottom), D2D1::SizeF(bottom, bottom), 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+        if (bottom > 0)
+            sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(rect.left, rect.bottom - bottom), D2D1::SizeF(bottom, bottom), 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
         sink->AddLine(D2D1::Point2F(rect.left, rect.top + top));
-        if (top > 0) sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(rect.left + top, rect.top), D2D1::SizeF(top, top), 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+        if (top > 0)
+            sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(rect.left + top, rect.top), D2D1::SizeF(top, top), 0, D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
         sink->EndFigure(D2D1_FIGURE_END_CLOSED);
         sink->Close();
         release(sink);
         return path;
     }
     sink->AddLine(D2D1::Point2F(rect.left, rect.bottom - bottom));
-    if (bottom > 0) sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(rect.left + bottom, rect.bottom), D2D1::SizeF(bottom, bottom), 0, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+    if (bottom > 0)
+        sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(rect.left + bottom, rect.bottom), D2D1::SizeF(bottom, bottom), 0, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
     sink->AddLine(D2D1::Point2F(rect.right - bottom, rect.bottom));
-    if (bottom > 0) sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(rect.right, rect.bottom - bottom), D2D1::SizeF(bottom, bottom), 0, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
+    if (bottom > 0)
+        sink->AddArc(D2D1::ArcSegment(D2D1::Point2F(rect.right, rect.bottom - bottom), D2D1::SizeF(bottom, bottom), 0, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, D2D1_ARC_SIZE_SMALL));
     sink->AddLine(D2D1::Point2F(rect.right, rect.top + top));
     sink->EndFigure(D2D1_FIGURE_END_OPEN);
     sink->Close();
@@ -1232,7 +1253,7 @@ void gfx_stroke_rounded_open_top(GfxRect rect, float top, float bottom, Color co
     release(path);
 }
 
-// ───────────── 图案 ─────────────
+/* 图案 */
 // 斜格纹按一格画一张小位图，平铺成画刷；条纹是重复的线性渐变。画刷按图案和缩放比例留几份，设备重建时一起释放。
 
 struct PatternBrush
@@ -1258,7 +1279,7 @@ static D2D1_COLOR_F color_f(Color color)
     return D2D1::ColorF(color.r / 255.0f, color.g / 255.0f, color.b / 255.0f, color.a / 255.0f);
 }
 
-/// 一格斜格纹：底色上画两条对角线，平铺后连成菱形格子。在模板的上下文里画，正在画的这一帧不受影响。
+// 一格斜格纹：底色上画两条对角线，平铺后连成菱形格子。在模板的上下文里画，正在画的这一帧不受影响。
 static ID2D1Brush *create_lattice(const ThemePattern *pattern, float dpi)
 {
     if (!template_context || pattern->size <= 0) return nullptr;
@@ -1269,7 +1290,8 @@ static ID2D1Brush *create_lattice(const ThemePattern *pattern, float dpi)
     ID2D1Bitmap1 *tile = nullptr;
     D2D1_BITMAP_PROPERTIES1 properties = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), tile_dpi, tile_dpi);
-    if (FAILED(template_context->CreateBitmap(D2D1::SizeU(pixels, pixels), nullptr, 0, &properties, &tile))) return nullptr;
+    if (FAILED(template_context->CreateBitmap(D2D1::SizeU(pixels, pixels), nullptr, 0, &properties, &tile)))
+        return nullptr;
     float size = pattern->size;
     template_context->SetTarget(tile);
     template_context->SetDpi(tile_dpi, tile_dpi);
@@ -1292,7 +1314,7 @@ static ID2D1Brush *create_lattice(const ThemePattern *pattern, float dpi)
     return tiled;
 }
 
-/// 45° 的条纹，两种颜色各 2 DIP 宽：重复的线性渐变，从 (0, 0) 到 (2.83, 2.83) 正好一个周期。
+// 45° 的条纹，两种颜色各 2 DIP 宽：重复的线性渐变，从 (0, 0) 到 (2.83, 2.83) 正好一个周期。
 static ID2D1Brush *create_stripes(const ThemePattern *pattern)
 {
     D2D1_GRADIENT_STOP stops[4] = {
@@ -1306,7 +1328,7 @@ static ID2D1Brush *create_stripes(const ThemePattern *pattern)
     return gradient;
 }
 
-/// theme.h 在这里是 C++ 的声明，不调用 theme.c 里的函数，直接比较。
+// theme.h 在这里是 C++ 的声明，不调用 theme.c 里的函数，直接比较。
 static bool same_color(Color a, Color b)
 {
     return a.a == b.a && a.r == b.r && a.g == b.g && a.b == b.b;
@@ -1317,7 +1339,7 @@ static bool same_pattern(const ThemePattern *a, const ThemePattern *b)
     return a->kind == b->kind && a->size == b->size && same_color(a->fill, b->fill) && same_color(a->line, b->line);
 }
 
-/// 图案的画刷，从 (x, y) 开始铺；建不了时返回 NULL，调用方改用底色。
+// 图案的画刷，从 (x, y) 开始铺；建不了时返回 NULL，调用方改用底色。
 static ID2D1Brush *use_pattern(const ThemePattern *pattern, float x, float y)
 {
     float dpi_x, dpi_y;
@@ -1408,7 +1430,8 @@ void gfx_polygon(const float *points, int count, Color fill, Color stroke, float
     ID2D1PathGeometry *path = points_path(points, count, true);
     if (!path) return;
     if (fill.a) context->FillGeometry(path, use_color(fill));
-    if (stroke.a && stroke_width > 0) context->DrawGeometry(path, use_color(stroke), stroke_width, round_stroke());
+    if (stroke.a && stroke_width > 0)
+        context->DrawGeometry(path, use_color(stroke), stroke_width, round_stroke());
     release(path);
 }
 
@@ -1420,14 +1443,15 @@ void gfx_polyline(const float *points, int count, Color color, float width)
     release(path);
 }
 
-// ───────────── 文字 ─────────────
+/* 文字 */
 
 static bool font_exists(const wchar_t *family)
 {
     IDWriteFontCollection *fonts = nullptr;
     UINT32 index = 0;
     BOOL exists = FALSE;
-    if (SUCCEEDED(dwrite_factory->GetSystemFontCollection(&fonts, FALSE))) fonts->FindFamilyName(family, &index, &exists);
+    if (SUCCEEDED(dwrite_factory->GetSystemFontCollection(&fonts, FALSE)))
+        fonts->FindFamilyName(family, &index, &exists);
     release(fonts);
     return exists != FALSE;
 }
@@ -1482,10 +1506,12 @@ static IDWriteTextLayout *create_layout(const wchar_t *text, UINT32 length, cons
     IDWriteTextFormat *format = text_format(style->font, style->size, style->weight > 0 ? style->weight : 400);
     if (!format) return nullptr;
     IDWriteTextLayout *layout = nullptr;
-    if (FAILED(dwrite_factory->CreateTextLayout(text, length, format, width, height, &layout))) return nullptr;
-    // 和 WPF 一样，一个词比整行还长时在词中间折行。
+    if (FAILED(dwrite_factory->CreateTextLayout(text, length, format, width, height, &layout)))
+        return nullptr;
+    // 单个词超出整行宽度时在词内折行。
     layout->SetWordWrapping(style->wrap ? DWRITE_WORD_WRAPPING_EMERGENCY_BREAK : DWRITE_WORD_WRAPPING_NO_WRAP);
-    if (style->line_height > 0) layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, style->line_height, style->line_height * 0.8f);
+    if (style->line_height > 0)
+        layout->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, style->line_height, style->line_height * 0.8f);
     // 量的时候一律靠左上，否则居中的文字会把整个排版范围算进去。
     layout->SetTextAlignment(measure ? DWRITE_TEXT_ALIGNMENT_LEADING : text_alignment(style->align));
     layout->SetParagraphAlignment(measure ? DWRITE_PARAGRAPH_ALIGNMENT_NEAR : paragraph_alignment(style->vertical));
@@ -1519,8 +1545,8 @@ static UINT32 layout_hash(const wchar_t *text, UINT32 length, const GfxTextStyle
     return hash;
 }
 
-/// 排好一段文字。width、height 是排版的范围，不限制时传很大的数。measure 为真时一律靠左上。
-/// 返回的排版归缓存所有，调用的地方不要释放，也不要改它的属性。
+// 排好一段文字。width、height 是排版的范围，不限制时传很大的数。measure 为真时一律靠左上。
+// 返回的排版归缓存所有，调用的地方不要释放，也不要改它的属性。
 static IDWriteTextLayout *text_layout(const wchar_t *text, const GfxTextStyle *style, float width, float height, bool measure)
 {
     if (!text || !style || (!dwrite_factory && !gfx_initialize())) return nullptr;
@@ -1581,7 +1607,7 @@ void gfx_text_draw(const wchar_t *text, GfxRect rect, const GfxTextStyle *style,
     context->DrawTextLayout(D2D1::Point2F(rect.left, rect.top), layout, use_color(color), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
 }
 
-/// 输入框用的单行排版：一律靠左、不换行、不省略。
+// 输入框用的单行排版：一律靠左、不换行、不省略。
 static IDWriteTextLayout *line_layout(const wchar_t *text, const GfxTextStyle *style)
 {
     GfxTextStyle line = *style;

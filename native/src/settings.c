@@ -10,7 +10,7 @@
 
 #define COUNT_OF(array) ((int)(sizeof(array) / sizeof((array)[0])))
 
-// ───────────── 取值的名称 ─────────────
+/* 取值的名称 */
 
 typedef struct EnumName
 {
@@ -79,9 +79,9 @@ static const wchar_t *enum_name(const EnumTable *table, int value)
     return NULL;
 }
 
-// ───────────── 快速操作 ─────────────
+/* 快速操作 */
 
-/// 内置操作，按设置页中的排列顺序。
+// 内置操作，按设置页中的排列顺序。
 static const QuickActionType builtin_actions[] = {
     QUICK_ACTION_COMPRESS_ZIP, QUICK_ACTION_COPY_FULL_PATH, QUICK_ACTION_MOVE_TO, QUICK_ACTION_PROPERTIES, QUICK_ACTION_REVEAL
 };
@@ -128,7 +128,8 @@ void quick_action_normalize_slots(StrList *slots, const CustomAction *customs, i
     for (int index = 0; index < slots->count && result.count < QUICK_ACTION_SLOTS; index++)
     {
         const wchar_t *id = slots->items[index];
-        if (quick_action_exists(id, customs, custom_count) && strlist_index_of(&result, id, false) < 0) strlist_add(&result, id);
+        if (quick_action_exists(id, customs, custom_count) && strlist_index_of(&result, id, false) < 0)
+            strlist_add(&result, id);
     }
     // 缺少的位置依次用默认操作、其余内置操作、自定义操作补齐。
     for (int index = 0; index < COUNT_OF(default_actions) && result.count < QUICK_ACTION_SLOTS; index++)
@@ -150,7 +151,7 @@ void quick_action_normalize_slots(StrList *slots, const CustomAction *customs, i
     *slots = result;
 }
 
-// ───────────── 自定义操作 ─────────────
+/* 自定义操作 */
 
 void custom_action_init(CustomAction *action)
 {
@@ -200,7 +201,7 @@ bool custom_action_is_complete(const CustomAction *action)
     }
 }
 
-/// 去掉首尾空白，原来是 NULL 的仍是 NULL。
+// 去掉首尾空白，原来是 NULL 的仍是 NULL。
 static void trim_in_place(wchar_t **text)
 {
     if (!*text) return;
@@ -247,10 +248,13 @@ static void normalize_custom_actions(AppSettings *settings)
             free(action->name);
             action->name = NULL;
         }
-        if (action->name && wcslen(action->name) > CUSTOM_ACTION_MAXIMUM_NAME) action->name[CUSTOM_ACTION_MAXIMUM_NAME] = 0;
+        if (action->name && wcslen(action->name) > CUSTOM_ACTION_MAXIMUM_NAME)
+            action->name[CUSTOM_ACTION_MAXIMUM_NAME] = 0;
         if (!enum_is_defined(&transfer_table, action->folder_mode)) action->folder_mode = TRANSFER_MOVE;
-        if (action->image_size_kb < CUSTOM_ACTION_MINIMUM_IMAGE_KB) action->image_size_kb = CUSTOM_ACTION_MINIMUM_IMAGE_KB;
-        if (action->image_size_kb > CUSTOM_ACTION_MAXIMUM_IMAGE_KB) action->image_size_kb = CUSTOM_ACTION_MAXIMUM_IMAGE_KB;
+        if (action->image_size_kb < CUSTOM_ACTION_MINIMUM_IMAGE_KB)
+            action->image_size_kb = CUSTOM_ACTION_MINIMUM_IMAGE_KB;
+        if (action->image_size_kb > CUSTOM_ACTION_MAXIMUM_IMAGE_KB)
+            action->image_size_kb = CUSTOM_ACTION_MAXIMUM_IMAGE_KB;
         if (!enum_is_defined(&format_table, action->image_format)) action->image_format = IMAGE_FORMAT_JPEG;
         trim_in_place(&action->folder);
 
@@ -287,7 +291,7 @@ static void normalize_custom_actions(AppSettings *settings)
     settings->custom_action_count = kept;
 }
 
-// ───────────── 默认值、复制和释放 ─────────────
+/* 默认值、复制和释放 */
 
 void settings_init(AppSettings *settings)
 {
@@ -307,7 +311,9 @@ void settings_init(AppSettings *settings)
     settings->mixed_drag = MIXED_DRAG_BATCH;
     settings->quick_action_layout = LAYOUT_FOUR;
     settings->close_when_empty = true;
+    settings->pause_in_fullscreen = true;
     settings->watch_peek_seconds = WATCH_PEEK_DEFAULT_SECONDS;
+    settings->watch_separate_shelves = true;
     settings->performance_mode = PERFORMANCE_AUTO;
     settings->hotkey = hotkey_to_text(HOTKEY_DEFAULT);
     settings->show_getting_started = true;
@@ -348,7 +354,7 @@ void settings_clone(AppSettings *target, const AppSettings *source)
     }
 }
 
-// ───────────── 整理 ─────────────
+/* 整理 */
 
 bool accent_color_parse(const wchar_t *text, COLORREF *color)
 {
@@ -399,8 +405,8 @@ int edge_dwell_milliseconds(int dwell)
     }
 }
 
-/// 旧版本的快速操作迁移为四个位置：1.0 只有一个操作，关闭时保持关闭，其余情况使用默认组合；
-/// 2.0 选择的操作按固定顺序放在前面，选了一两个时改为显示两个大按钮。
+// 旧版本的快速操作迁移为四个位置：1.0 只有一个操作，关闭时保持关闭，其余情况使用默认组合；
+// 2.0 选择的操作按固定顺序放在前面，选了一两个时改为显示两个大按钮。
 static void migrate_quick_actions(AppSettings *settings)
 {
     StrList legacy = {0};
@@ -428,7 +434,8 @@ static void migrate_quick_actions(AppSettings *settings)
 
 void settings_normalize(AppSettings *settings)
 {
-    if (settings->has_legacy_sensitivity) settings->shake_sensitivity = shake_sensitivity_from_legacy(settings->legacy_sensitivity);
+    if (settings->has_legacy_sensitivity)
+        settings->shake_sensitivity = shake_sensitivity_from_legacy(settings->legacy_sensitivity);
     settings->has_legacy_sensitivity = false;
     if (settings->shake_sensitivity < SHAKE_STEADY) settings->shake_sensitivity = SHAKE_STEADY;
     if (settings->shake_sensitivity > SHAKE_RESPONSIVE) settings->shake_sensitivity = SHAKE_RESPONSIVE;
@@ -443,24 +450,28 @@ void settings_normalize(AppSettings *settings)
         trim_in_place(&settings->language_pack);
     }
 
-    if (!enum_is_defined(&trigger_table, settings->auto_open_trigger)) settings->auto_open_trigger = TRIGGER_BOTH;
+    if (!enum_is_defined(&trigger_table, settings->auto_open_trigger))
+        settings->auto_open_trigger = TRIGGER_BOTH;
     if (!enum_is_defined(&dwell_table, settings->edge_dwell)) settings->edge_dwell = DWELL_MEDIUM;
     if (!enum_is_defined(&theme_table, settings->theme)) settings->theme = THEME_SYSTEM;
     if (!enum_is_defined(&look_table, settings->look)) settings->look = LOOK_SIMPLE;
-    // 跟随 Windows 存为 "system"，和 C# 版的 ThemeService.SystemAccent 相同。
+    // 跟随系统强调色时存为 "system"。
     if (!wcs_equal(settings->accent_color, THEME_SYSTEM_ACCENT_VALUE) && !accent_color_parse(settings->accent_color, NULL))
     {
         free(settings->accent_color);
         settings->accent_color = NULL;
     }
     if (!enum_is_defined(&language_table, settings->language)) settings->language = LANGUAGE_SYSTEM;
-    if (!enum_is_defined(&size_table, settings->quick_shelf_size)) settings->quick_shelf_size = SHELF_SIZE_MEDIUM;
+    if (!enum_is_defined(&size_table, settings->quick_shelf_size))
+        settings->quick_shelf_size = SHELF_SIZE_MEDIUM;
     if (!enum_is_defined(&transfer_table, settings->drag_out_mode)) settings->drag_out_mode = TRANSFER_MOVE;
     if (!enum_is_defined(&mixed_drag_table, settings->mixed_drag)) settings->mixed_drag = MIXED_DRAG_BATCH;
-    if (!enum_is_defined(&layout_table, settings->quick_action_layout)) settings->quick_action_layout = LAYOUT_FOUR;
+    if (!enum_is_defined(&layout_table, settings->quick_action_layout))
+        settings->quick_action_layout = LAYOUT_FOUR;
     if (settings->legacy_low_performance) settings->performance_mode = PERFORMANCE_LOW;
     settings->legacy_low_performance = false;
-    if (!enum_is_defined(&performance_table, settings->performance_mode)) settings->performance_mode = PERFORMANCE_AUTO;
+    if (!enum_is_defined(&performance_table, settings->performance_mode))
+        settings->performance_mode = PERFORMANCE_AUTO;
 
     // 屏蔽的应用只留文件名，去掉空的和重复的。
     StrList apps = {0};
@@ -481,7 +492,8 @@ void settings_normalize(AppSettings *settings)
         wchar_t *folder = wcs_trim_dup(settings->watched_folders.items[index]);
         size_t length = wcslen(folder);
         while (length > 3 && (folder[length - 1] == L'\\' || folder[length - 1] == L'/')) folder[--length] = 0;
-        if (*folder && strlist_index_of(&folders, folder, true) < 0) strlist_add(&folders, folder);
+        if (*folder && strlist_index_of(&folders, folder, PATHS_IGNORE_CASE) < 0)
+            strlist_add(&folders, folder);
         free(folder);
     }
     strlist_clear(&settings->watched_folders);
@@ -514,13 +526,14 @@ HotkeyGesture settings_hotkey(const AppSettings *settings)
     return hotkey_parse(settings->hotkey, &gesture) ? gesture : HOTKEY_NONE;
 }
 
-// ───────────── 读取 ─────────────
-// 与 C# 版的 System.Text.Json 一致：属性名区分大小写，不认识的属性忽略，同名属性取最后一个，
+/* 读取 */
+// 解析规则：属性名区分大小写，未知字段忽略，同名字段取后者，
 // 类型不对时整个文件作废（由调用方改用默认值）。
 
 static bool read_int(const JsonValue *value, int *out)
 {
-    if (value->type != JSON_NUMBER || !value->is_integer || value->number < -2147483648.0 || value->number > 2147483647.0) return false;
+    if (value->type != JSON_NUMBER || !value->is_integer || value->number < -2147483648.0 || value->number > 2147483647.0)
+        return false;
     *out = (int)value->number;
     return true;
 }
@@ -555,7 +568,7 @@ static bool read_string(const JsonValue *value, wchar_t **out)
     return true;
 }
 
-/// 取值可以写名称（不区分大小写），也可以写数字；数字不在范围内时由 settings_normalize 改回默认值。
+// 取值可以写名称（不区分大小写），也可以写数字；数字不在范围内时由 settings_normalize 改回默认值。
 static bool read_enum(const JsonValue *value, const EnumTable *table, int *out)
 {
     if (value->type == JSON_NUMBER) return read_int(value, out);
@@ -569,7 +582,7 @@ static bool read_enum(const JsonValue *value, const EnumTable *table, int *out)
     return false;
 }
 
-/// 字符串数组；null 当作没有写。数组里的 null 当作空字符串，之后整理时会被去掉。
+// 字符串数组；null 当作没有写。数组里的 null 当作空字符串，之后整理时会被去掉。
 static bool read_string_list(const JsonValue *value, StrList *out, bool *present)
 {
     strlist_clear(out);
@@ -642,7 +655,8 @@ static bool read_legacy_actions(const JsonValue *value, AppSettings *settings)
     settings->legacy_actions = xcalloc((size_t)value->count, sizeof(int));
     settings->has_legacy_actions = true;
     for (int index = 0; index < value->count; index++)
-        if (!read_enum(value->items[index], &action_type_table, &settings->legacy_actions[settings->legacy_action_count++])) return false;
+        if (!read_enum(value->items[index], &action_type_table, &settings->legacy_actions[settings->legacy_action_count++]))
+            return false;
     return true;
 }
 
@@ -660,50 +674,67 @@ bool settings_parse(const wchar_t *json, AppSettings *settings)
         else if (wcscmp(key, L"WindowTop") == 0) ok = read_double(value, &settings->window_top);
         else if (wcscmp(key, L"WindowWidth") == 0) ok = read_double(value, &settings->window_width);
         else if (wcscmp(key, L"WindowHeight") == 0) ok = read_double(value, &settings->window_height);
-        else if (wcscmp(key, L"AutoOpenTrigger") == 0) ok = read_enum(value, &trigger_table, &settings->auto_open_trigger);
+        else if (wcscmp(key, L"AutoOpenTrigger") == 0)
+            ok = read_enum(value, &trigger_table, &settings->auto_open_trigger);
         else if (wcscmp(key, L"ShakeSensitivity") == 0) ok = read_int(value, &settings->shake_sensitivity);
         else if (wcscmp(key, L"MouseGestureSensitivity") == 0)
         {
             settings->has_legacy_sensitivity = value->type != JSON_NULL;
-            if (settings->has_legacy_sensitivity) ok = read_enum(value, &sensitivity_table, &settings->legacy_sensitivity);
+            if (settings->has_legacy_sensitivity)
+                ok = read_enum(value, &sensitivity_table, &settings->legacy_sensitivity);
         }
         else if (wcscmp(key, L"EdgeDwell") == 0) ok = read_enum(value, &dwell_table, &settings->edge_dwell);
-        else if (wcscmp(key, L"BlockedApps") == 0) ok = read_string_list(value, &settings->blocked_apps, NULL);
-        else if (wcscmp(key, L"RespondInFullscreen") == 0) ok = read_bool(value, &settings->respond_when_fullscreen);
+        else if (wcscmp(key, L"BlockedApps") == 0)
+            ok = read_string_list(value, &settings->blocked_apps, NULL);
+        else if (wcscmp(key, L"PauseInFullscreen") == 0)
+            ok = read_bool(value, &settings->pause_in_fullscreen);
         else if (wcscmp(key, L"Theme") == 0) ok = read_enum(value, &theme_table, &settings->theme);
         else if (wcscmp(key, L"AccentColor") == 0) ok = read_string(value, &settings->accent_color);
         else if (wcscmp(key, L"Look") == 0) ok = read_enum(value, &look_table, &settings->look);
         else if (wcscmp(key, L"Language") == 0) ok = read_enum(value, &language_table, &settings->language);
         else if (wcscmp(key, L"LanguagePack") == 0) ok = read_string(value, &settings->language_pack);
         else if (wcscmp(key, L"StartWithWindows") == 0) ok = read_bool(value, &settings->start_with_windows);
-        else if (wcscmp(key, L"QuickShelfSize") == 0) ok = read_enum(value, &size_table, &settings->quick_shelf_size);
-        else if (wcscmp(key, L"DragOutMode") == 0) ok = read_enum(value, &transfer_table, &settings->drag_out_mode);
-        else if (wcscmp(key, L"MixedDragMode") == 0) ok = read_enum(value, &mixed_drag_table, &settings->mixed_drag);
-        else if (wcscmp(key, L"QuickActionLayout") == 0) ok = read_enum(value, &layout_table, &settings->quick_action_layout);
-        else if (wcscmp(key, L"QuickActionSlots") == 0) ok = read_string_list(value, &settings->quick_action_slots, &settings->has_quick_action_slots);
+        else if (wcscmp(key, L"QuickShelfSize") == 0)
+            ok = read_enum(value, &size_table, &settings->quick_shelf_size);
+        else if (wcscmp(key, L"DragOutMode") == 0)
+            ok = read_enum(value, &transfer_table, &settings->drag_out_mode);
+        else if (wcscmp(key, L"MixedDragMode") == 0)
+            ok = read_enum(value, &mixed_drag_table, &settings->mixed_drag);
+        else if (wcscmp(key, L"QuickActionLayout") == 0)
+            ok = read_enum(value, &layout_table, &settings->quick_action_layout);
+        else if (wcscmp(key, L"QuickActionSlots") == 0)
+            ok = read_string_list(value, &settings->quick_action_slots, &settings->has_quick_action_slots);
         else if (wcscmp(key, L"CustomActions") == 0) ok = read_custom_actions(value, settings);
         else if (wcscmp(key, L"QuickActions") == 0) ok = read_legacy_actions(value, settings);
-        else if (wcscmp(key, L"QuickAction") == 0) ok = read_enum(value, &action_type_table, &settings->legacy_action);
+        else if (wcscmp(key, L"QuickAction") == 0)
+            ok = read_enum(value, &action_type_table, &settings->legacy_action);
         else if (wcscmp(key, L"CloseWhenEmpty") == 0) ok = read_bool(value, &settings->close_when_empty);
-        else if (wcscmp(key, L"WatchedFolders") == 0) ok = read_string_list(value, &settings->watched_folders, NULL);
+        else if (wcscmp(key, L"WatchedFolders") == 0)
+            ok = read_string_list(value, &settings->watched_folders, NULL);
         else if (wcscmp(key, L"WatchPeekSeconds") == 0) ok = read_int(value, &settings->watch_peek_seconds);
-        else if (wcscmp(key, L"PerformanceMode") == 0) ok = read_enum(value, &performance_table, &settings->performance_mode);
+        else if (wcscmp(key, L"WatchSeparateShelves") == 0)
+            ok = read_bool(value, &settings->watch_separate_shelves);
+        else if (wcscmp(key, L"PerformanceMode") == 0)
+            ok = read_enum(value, &performance_table, &settings->performance_mode);
         else if (wcscmp(key, L"LowPerformanceMode") == 0)
         {
             settings->legacy_low_performance = false;
             if (value->type != JSON_NULL) ok = read_bool(value, &settings->legacy_low_performance);
         }
         else if (wcscmp(key, L"Hotkey") == 0) ok = read_string(value, &settings->hotkey);
-        else if (wcscmp(key, L"HasCompletedFirstRun") == 0) ok = read_bool(value, &settings->has_completed_first_run);
-        else if (wcscmp(key, L"ShowGettingStarted") == 0) ok = read_bool(value, &settings->show_getting_started);
-        else if (wcscmp(key, L"HasAskedFolderWatch") == 0) ok = read_bool(value, &settings->has_asked_folder_watch);
+        else if (wcscmp(key, L"HasCompletedFirstRun") == 0)
+            ok = read_bool(value, &settings->has_completed_first_run);
+        else if (wcscmp(key, L"ShowGettingStarted") == 0)
+            ok = read_bool(value, &settings->show_getting_started);
+        else if (wcscmp(key, L"HasAskedFolderWatch") == 0)
+            ok = read_bool(value, &settings->has_asked_folder_watch);
         else if (wcscmp(key, L"HasAskedLook") == 0) ok = read_bool(value, &settings->has_asked_look);
     }
     json_free(root);
     return ok;
 }
 
-// ───────────── 写出 ─────────────
+/* 写出 */
 
 static void write_enum(JsonWriter *writer, const wchar_t *key, const EnumTable *table, int value)
 {
@@ -721,7 +752,6 @@ static void write_string_list(JsonWriter *writer, const wchar_t *key, const StrL
 
 wchar_t *settings_serialize(const AppSettings *settings)
 {
-    // 属性的顺序与 C# 版写出的相同。只用于迁移的旧属性不再写出。
     JsonWriter writer = {0};
     json_write_begin_object(&writer, NULL);
     json_write_int(&writer, L"Version", settings->version);
@@ -733,7 +763,7 @@ wchar_t *settings_serialize(const AppSettings *settings)
     json_write_int(&writer, L"ShakeSensitivity", settings->shake_sensitivity);
     write_enum(&writer, L"EdgeDwell", &dwell_table, settings->edge_dwell);
     write_string_list(&writer, L"BlockedApps", &settings->blocked_apps);
-    json_write_bool(&writer, L"RespondInFullscreen", settings->respond_when_fullscreen);
+    json_write_bool(&writer, L"PauseInFullscreen", settings->pause_in_fullscreen);
     write_enum(&writer, L"Theme", &theme_table, settings->theme);
     json_write_string(&writer, L"AccentColor", settings->accent_color);
     write_enum(&writer, L"Look", &look_table, settings->look);
@@ -767,6 +797,7 @@ wchar_t *settings_serialize(const AppSettings *settings)
     json_write_bool(&writer, L"CloseWhenEmpty", settings->close_when_empty);
     write_string_list(&writer, L"WatchedFolders", &settings->watched_folders);
     json_write_int(&writer, L"WatchPeekSeconds", settings->watch_peek_seconds);
+    json_write_bool(&writer, L"WatchSeparateShelves", settings->watch_separate_shelves);
     write_enum(&writer, L"PerformanceMode", &performance_table, settings->performance_mode);
     json_write_string(&writer, L"Hotkey", settings->hotkey);
     json_write_bool(&writer, L"HasCompletedFirstRun", settings->has_completed_first_run);
@@ -777,9 +808,9 @@ wchar_t *settings_serialize(const AppSettings *settings)
     return json_write_finish(&writer);
 }
 
-// ───────────── 文件 ─────────────
+/* 文件 */
 
-/// 整个程序共用一条保存队列：重新读取设置前可以先等还没写完的保存。
+// 整个程序共用一条保存队列：重新读取设置前可以先等还没写完的保存。
 static SaveQueue settings_queue = SAVE_QUEUE_INIT(L"保存设置失败");
 
 wchar_t *settings_path(void)

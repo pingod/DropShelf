@@ -26,7 +26,7 @@
 #define DRAG_MEMORY (30 * 60 * 1000)
 #define DRAG_MARGIN 5000                // 拖出结束后资源管理器可能还要一会儿才建出文件
 
-// ───────────── 名字 ─────────────
+/* 名字 */
 
 static bool ends_with(const wchar_t *name, const wchar_t *suffix)
 {
@@ -39,7 +39,7 @@ static bool starts_with(const wchar_t *name, const wchar_t *prefix)
     return _wcsnicmp(name, prefix, wcslen(prefix)) == 0;
 }
 
-/// 浏览器和下载工具下载中的文件：Chrome、Edge、Firefox、Opera、旧版 IE、WinSCP、迅雷、qBittorrent、µTorrent、BitComet、百度网盘等。
+// 浏览器和下载工具下载中的文件：Chrome、Edge、Firefox、Opera、旧版 IE、WinSCP、迅雷、qBittorrent、µTorrent、BitComet、百度网盘等。
 static const wchar_t *const partial_suffixes[] = {
     L".crdownload", L".part", L".partial", L".download", L".opdownload", L".filepart", L".downloading",
     L".xltd", L".td", L".!qb", L".!ut", L".!bt", L".bc!", L".aria2", L".tmp", L".temp",
@@ -70,7 +70,7 @@ static bool is_candidate(const wchar_t *name)
     return !folder_watch_is_ignored(name) && !folder_watch_is_partial(name);
 }
 
-// ───────────── 后台线程 ─────────────
+/* 后台线程 */
 
 typedef struct Watch
 {
@@ -84,7 +84,7 @@ typedef struct Watch
     wchar_t *renamed_from;      // 改名时先来旧名字，下一条是新名字
 } Watch;
 
-/// 已经出现、等它写完的文件或文件夹。
+// 已经出现、等它写完的文件或文件夹。
 typedef struct Pending
 {
     wchar_t *path;
@@ -102,7 +102,7 @@ typedef struct Gone
     bool was_pending;           // 是我们自己在等的（比如 Firefox 先放的空占位文件）
 } Gone;
 
-/// 每次启动一个线程配一份。停下时线程可能卡在打不开的网络位置上一时退不出来，所以各用各的，谁最后放手谁释放。
+// 每次启动一个线程配一份。停下时线程可能卡在打不开的网络位置上一时退不出来，所以各用各的，谁最后放手谁释放。
 typedef struct WatchState
 {
     LONG references;
@@ -211,7 +211,7 @@ static void open_watch(Watch *watch)
     start_read(watch);
 }
 
-// ───────────── 等写完 ─────────────
+/* 等写完 */
 
 static int pending_index(WatchState *state, const wchar_t *path)
 {
@@ -262,11 +262,12 @@ static void remember_gone(WatchState *state, const wchar_t *path, bool was_pendi
     state->gone[state->gone_count++] = (Gone){ wcs_dup(path), now, was_pending };
 }
 
-/// 这个名字刚刚还是一个原有的文件：编辑器保存时先写临时文件，再换掉原文件，不算新文件。
+// 这个名字刚刚还是一个原有的文件：编辑器保存时先写临时文件，再换掉原文件，不算新文件。
 static bool was_replaced(WatchState *state, const wchar_t *path, ULONGLONG now)
 {
     for (int index = state->gone_count - 1; index >= 0; index--)
-        if (now - state->gone[index].at <= GONE_MEMORY && _wcsicmp(state->gone[index].path, path) == 0) return !state->gone[index].was_pending;
+        if (now - state->gone[index].at <= GONE_MEMORY && _wcsicmp(state->gone[index].path, path) == 0)
+            return !state->gone[index].was_pending;
     return false;
 }
 
@@ -312,7 +313,8 @@ static void handle_change(WatchState *state, Watch *watch, DWORD action, const w
                 }
             }
             // 从临时的名字改成正式的名字是下载完成；把一个原有的文件改个名不算新文件。
-            else if (old_name && !is_candidate(old_name) && !was_replaced(state, path, now)) consider(state, path, now);
+            else if (old_name && !is_candidate(old_name) && !was_replaced(state, path, now))
+                consider(state, path, now);
             free(old_path);
             free(watch->renamed_from);
             watch->renamed_from = NULL;
@@ -322,7 +324,7 @@ static void handle_change(WatchState *state, Watch *watch, DWORD action, const w
     free(path);
 }
 
-/// 通知太多、系统没来得及记下时，把最近建的补上。
+// 通知太多、系统没来得及记下时，把最近建的补上。
 static void rescan(WatchState *state, Watch *watch, ULONGLONG now)
 {
     if (!path_is_directory(watch->folder))
@@ -385,7 +387,7 @@ static void finish_read(WatchState *state, Watch *watch)
 
 typedef enum Readiness { READY, WAITING, DROPPED } Readiness;
 
-/// Firefox 先放一个空的同名占位文件，真正的内容写在 .part 里；aria2 的进度记在 .aria2 里。
+// Firefox 先放一个空的同名占位文件，真正的内容写在 .part 里；aria2 的进度记在 .aria2 里。
 static bool has_partial_sibling(const wchar_t *path)
 {
     static const wchar_t *const siblings[] = { L".part", L".aria2" };
@@ -401,7 +403,7 @@ static bool has_partial_sibling(const wchar_t *path)
     return found;
 }
 
-/// 能不能在不允许别人同时写的情况下打开：下载工具、复制还没写完时打不开。
+// 能不能在不允许别人同时写的情况下打开：下载工具、复制还没写完时打不开。
 static bool nobody_writing(const wchar_t *path)
 {
     HANDLE file = io_create_file(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_OPEN_NO_RECALL, NULL);
@@ -419,7 +421,8 @@ static Readiness check(Pending *pending, ULONGLONG now)
     if (now - pending->first_seen > PENDING_LIMIT) return DROPPED;
     WIN32_FILE_ATTRIBUTE_DATA data;
     if (!io_get_attributes_ex(pending->path, GetFileExInfoStandard, &data)) return DROPPED;
-    if (data.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_TEMPORARY)) return DROPPED;
+    if (data.dwFileAttributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_TEMPORARY))
+        return DROPPED;
     bool directory = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     if (!directory && has_partial_sibling(pending->path))
     {
@@ -479,7 +482,7 @@ static void check_pending(WatchState *state, ULONGLONG now)
     if (batch) task_post(deliver, batch);
 }
 
-/// 按界面线程给的列表增减要观察的文件夹。返回 false 表示要停下。
+// 按界面线程给的列表增减要观察的文件夹。返回 false 表示要停下。
 static bool apply_wanted(WatchState *state)
 {
     AcquireSRWLockExclusive(&state->lock);
@@ -494,7 +497,8 @@ static bool apply_wanted(WatchState *state)
     int kept = 0;
     for (int index = 0; index < state->watch_count; index++)
     {
-        if (strlist_index_of(&wanted, state->watches[index]->folder, true) >= 0) state->watches[kept++] = state->watches[index];
+        if (strlist_index_of(&wanted, state->watches[index]->folder, true) >= 0)
+            state->watches[kept++] = state->watches[index];
         else free_watch(state->watches[index]);
     }
     state->watch_count = kept;
@@ -551,7 +555,8 @@ static DWORD WINAPI watch_thread(void *data)
         {
             if (!apply_wanted(state)) break;
         }
-        else if (result > WAIT_OBJECT_0 && result < WAIT_OBJECT_0 + count) finish_read(state, state->watches[owners[result - WAIT_OBJECT_0]]);
+        else if (result > WAIT_OBJECT_0 && result < WAIT_OBJECT_0 + count)
+            finish_read(state, state->watches[owners[result - WAIT_OBJECT_0]]);
         else if (result == WAIT_FAILED)
         {
             log_win32_error(L"等待文件夹变化失败", GetLastError());
@@ -578,14 +583,14 @@ static DWORD WINAPI watch_thread(void *data)
     return 0;
 }
 
-// ───────────── 界面线程 ─────────────
+/* 界面线程 */
 
 static WatchState *current;
 static HANDLE current_thread;
 static unsigned generation;
 static FolderWatchHandler watch_handler;
 
-/// 快速操作期间留着的。
+// 快速操作期间留着的。
 static int holds;
 static StrList held;
 static ULONGLONG *held_seen;
@@ -634,7 +639,8 @@ void folder_watch_set(const StrList *folders, FolderWatchHandler handler)
     watch_handler = handler;
     StrList list = {0};
     for (int index = 0; folders && index < folders->count && list.count < FOLDER_WATCH_MAXIMUM; index++)
-        if (!wcs_is_blank(folders->items[index]) && strlist_index_of(&list, folders->items[index], true) < 0) strlist_add(&list, folders->items[index]);
+        if (!wcs_is_blank(folders->items[index]) && strlist_index_of(&list, folders->items[index], true) < 0)
+            strlist_add(&list, folders->items[index]);
     if (list.count == 0)
     {
         folder_watch_stop();
@@ -771,7 +777,8 @@ void folder_watch_drag_begin(const StrList *paths)
     for (int index = 0; index < drag_count; index++)
     {
         bool expired = drags[index].end && now - drags[index].end > DRAG_MEMORY;
-        if (expired || (kept == 0 && drag_count == DRAG_RECORDS && index == 0)) strlist_clear(&drags[index].stems);
+        if (expired || (kept == 0 && drag_count == DRAG_RECORDS && index == 0))
+            strlist_clear(&drags[index].stems);
         else drags[kept++] = drags[index];
     }
     drag_count = kept;

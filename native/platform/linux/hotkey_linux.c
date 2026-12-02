@@ -8,6 +8,7 @@
 #include "hotkey.h"
 #include "hyprland_linux.h"
 #include "log.h"
+#include "strings.h"
 
 #include <gio/gio.h>
 #include <glib.h>
@@ -57,7 +58,7 @@ static void request_unref(Request *request)
     g_free(request);
 }
 
-/// 退订并把订阅那份引用放掉；重复调用安全。
+// 退订并把订阅那份引用放掉；重复调用安全。
 static void request_drop_subscription(Request *request)
 {
     if (!request || !request->subscription) return;
@@ -67,14 +68,14 @@ static void request_drop_subscription(Request *request)
     request_unref(request);
 }
 
-// ───────────── 请求和回复 ─────────────
+/* 请求和回复 */
 
 static char *new_token(void)
 {
     return g_strdup_printf("dropshelf_%u_%u", (unsigned)getpid(), ++request_counter);
 }
 
-/// 请求路径是 /org/freedesktop/portal/desktop/request/<发送方>/<token>，发送方是去掉冒号、点换成下划线的连接名。
+// 请求路径是 /org/freedesktop/portal/desktop/request/<发送方>/<token>，发送方是去掉冒号、点换成下划线的连接名。
 static char *request_path(const char *token)
 {
     const char *unique = connection ? g_dbus_connection_get_unique_name(connection) : NULL;
@@ -109,14 +110,18 @@ static void on_response(GDBusConnection *bus, const char *sender, const char *pa
     g_variant_unref(results);
 }
 
-/// 调一个返回请求句柄的 portal 方法，结果到了再回调。
-/// token 必须和调用参数里的 handle_token 一样，回复才会发到我们对上的路径。
+// 调一个返回请求句柄的 portal 方法，结果到了再回调。
+// token 必须和调用参数里的 handle_token 一样，回复才会发到我们对上的路径。
 static void call_with_response(const char *method, const char *token, GVariant *parameters, PortalResponse callback,
     void *context)
 {
-    if (!connection) return;
     char *path = request_path(token);
-    if (!path) return;
+    if (!path)
+    {
+        g_variant_unref(g_variant_ref_sink(parameters));
+        if (callback) callback(NULL, false, context);
+        return;
+    }
     Request *request = g_new0(Request, 1);
     request->path = path;
     request->callback = callback;
@@ -133,6 +138,7 @@ static void call_with_response(const char *method, const char *token, GVariant *
         log_info(L"快捷键 portal 调用 %hs 失败：%hs", method, error->message);
         g_error_free(error);
         request_drop_subscription(request);
+        if (callback) callback(NULL, false, context);
     }
     else
     {
@@ -144,9 +150,9 @@ static void call_with_response(const char *method, const char *token, GVariant *
     request_unref(request);     // 放掉调用方那份；还没回 Response 时订阅那份继续撑着
 }
 
-// ───────────── 快捷键写法 ─────────────
+/* 快捷键写法 */
 
-/// 虚拟键码转成 XKB 的键名（portal 用这个写法）。
+// 虚拟键码转成 XKB 的键名（portal 用这个写法）。
 static const char *key_name(unsigned key)
 {
     static char buffer[8];
@@ -193,7 +199,7 @@ static const char *key_name(unsigned key)
     }
 }
 
-/// 拼成 portal 的触发写法，例如 "CTRL+SHIFT+space"。
+// 拼成 portal 的触发写法，例如 "CTRL+SHIFT+space"。
 static char *trigger_text(HotkeyGesture gesture)
 {
     const char *key = key_name(gesture.key);
@@ -207,7 +213,7 @@ static char *trigger_text(HotkeyGesture gesture)
     return g_string_free(result, FALSE);
 }
 
-// ───────────── Hyprland 的运行时绑定 ─────────────
+/* Hyprland 的运行时绑定 */
 // Hyprland 的 GlobalShortcuts 只登记名字，按键仍要用户绑；为了按键直接可用，用 keyword bind
 // 把组合键绑到“启动本程序并打开置物架”。只在运行时生效，不改用户的配置文件。
 
@@ -232,7 +238,7 @@ static char *modifiers_text(HotkeyGesture gesture)
     return g_string_free(text, FALSE);
 }
 
-/// Hyprland 的按键写法：全部大写（和它自己列出的绑定一致，匹配时不分大小写）。
+// Hyprland 的按键写法：全部大写（和它自己列出的绑定一致，匹配时不分大小写）。
 static char *hyprland_key_text(HotkeyGesture gesture)
 {
     const char *name = key_name(gesture.key);
@@ -242,7 +248,7 @@ static char *hyprland_key_text(HotkeyGesture gesture)
     return text;
 }
 
-/// 按下快捷键时执行的命令：就是本程序带 --shelf 再启动一次（单实例会转给正在运行的自己）。
+// 按下快捷键时执行的命令：就是本程序带 --shelf 再启动一次（单实例会转给正在运行的自己）。
 static char *executable_command(void)
 {
     char path[4096];
@@ -252,7 +258,7 @@ static char *executable_command(void)
     return g_strdup_printf("'%s' --shelf", path);
 }
 
-// ───────────── 会话和绑定 ─────────────
+/* 会话和绑定 */
 
 static void close_session(void)
 {
@@ -325,8 +331,11 @@ static void bind_shortcuts(void)
     g_variant_builder_open(&shortcuts, G_VARIANT_TYPE("(sa{sv})"));
     g_variant_builder_add(&shortcuts, "s", SHORTCUT_ID);
     g_variant_builder_open(&shortcuts, G_VARIANT_TYPE_VARDICT);
-    g_variant_builder_add(&shortcuts, "{sv}", "description", g_variant_new_string("打开置物架"));
-    if (trigger) g_variant_builder_add(&shortcuts, "{sv}", "preferred_trigger", g_variant_new_string(trigger));
+    char *description = utf8_from_wide(S(STR_OpenShelf), NULL);
+    g_variant_builder_add(&shortcuts, "{sv}", "description", g_variant_new_string(description ? description : "Open shelf"));
+    free(description);
+    if (trigger)
+        g_variant_builder_add(&shortcuts, "{sv}", "preferred_trigger", g_variant_new_string(trigger));
     g_variant_builder_close(&shortcuts);
     g_variant_builder_close(&shortcuts);
     char *token = new_token();
@@ -408,7 +417,7 @@ static bool ensure_connection(void)
     return true;
 }
 
-// ───────────── 对外的接口 ─────────────
+/* 对外的接口 */
 
 void hotkey_service_start(HWND window, void (*pressed)(void))
 {
@@ -416,7 +425,7 @@ void hotkey_service_start(HWND window, void (*pressed)(void))
     pressed_callback = pressed;
 }
 
-/// 撤掉运行时绑定，记下的组合键也一起清掉。用户自己写进配置的绑定不动。
+// 撤掉运行时绑定，记下的组合键也一起清掉。用户自己写进配置的绑定不动。
 static void release_hyprland_bind(void)
 {
     if (hyprland_bound && bound_modifiers && bound_key) hyprland_unbind_hotkey(bound_modifiers, bound_key);

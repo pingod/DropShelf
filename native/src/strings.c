@@ -28,9 +28,9 @@ void string_sources(StringId id, const wchar_t **chinese, const wchar_t **englis
     *english = sources[id].english;
 }
 
-// ───────────── 带参数的文字 ─────────────
+/* 带参数的文字 */
 // 中文和英文各有自己的模板和参数：英文里的数量连同单复数一起作为一个参数（"3 items"），
-// 所以英文模板是 "Added {0}"，语言包对照英文翻译时参数就是 "3 items"。与 C# 版的模板相同。
+// 英文模板为 "Added {0}"，参数为 "3 items"。
 
 wchar_t *str_item_count(int count)
 {
@@ -42,7 +42,7 @@ wchar_t *str_item_count(int count)
     return text;
 }
 
-/// 中文模板里直接填数量，英文模板里填“数量 + 单复数”。
+// 中文模板里直接填数量，英文模板里填“数量 + 单复数”。
 static wchar_t *counted(const wchar_t *chinese_template, const wchar_t *english_template, int count, const wchar_t *one, const wchar_t *many)
 {
     wchar_t *english_value = english_count(count, one, many);
@@ -53,7 +53,7 @@ static wchar_t *counted(const wchar_t *chinese_template, const wchar_t *english_
     return text;
 }
 
-/// 中英文都直接填数量（英文不分单复数的几条）。
+// 中英文都直接填数量（英文不分单复数的几条）。
 static wchar_t *numbered(const wchar_t *chinese_template, const wchar_t *english_template, int count)
 {
     LocFormat chinese = { chinese_template, 1, { ARG_INT(count) } };
@@ -90,9 +90,9 @@ wchar_t *str_shelf_window_title(const wchar_t *title)
     return trf(&chinese, &english);
 }
 
-// ───────────── 快速操作 ─────────────
+/* 快速操作 */
 
-/// 中英文各填一段文字。
+// 中英文各填一段文字。
 static wchar_t *with_text(const wchar_t *chinese_template, const wchar_t *english_template, const wchar_t *text)
 {
     LocFormat chinese = { chinese_template, 1, { ARG_TEXT(text) } };
@@ -100,7 +100,7 @@ static wchar_t *with_text(const wchar_t *chinese_template, const wchar_t *englis
     return trf(&chinese, &english);
 }
 
-/// 数量（英文带单复数）和一段文字。
+// 数量（英文带单复数）和一段文字。
 static wchar_t *counted_with_text(const wchar_t *chinese_template, const wchar_t *english_template, int count, const wchar_t *one,
     const wchar_t *many, const wchar_t *text)
 {
@@ -112,7 +112,7 @@ static wchar_t *counted_with_text(const wchar_t *chinese_template, const wchar_t
     return result;
 }
 
-/// 两个数量：前一个英文带单复数，后一个直接填。
+// 两个数量：前一个英文带单复数，后一个直接填。
 static wchar_t *counted_pair(const wchar_t *chinese_template, const wchar_t *english_template, int count, int other)
 {
     wchar_t *english_value = english_count(count, L"item", L"items");
@@ -157,7 +157,7 @@ wchar_t *str_open_with_description(const wchar_t *program) { return with_text(L"
 
 wchar_t *str_folder_missing(const wchar_t *name) { return with_text(L"找不到文件夹“{0}”", L"Couldn't find the folder “{0}”", name); }
 wchar_t *str_program_missing(const wchar_t *name) { return with_text(L"找不到程序“{0}”", L"Couldn't find {0}", name); }
-wchar_t *str_open_with_failed(const wchar_t *name) { return with_text(L"{0} 没能打开这些文件", L"{0} couldn't open these files", name); }
+wchar_t *str_open_with_failed(const wchar_t *name) { return with_text(L"{0} 无法打开这些文件", L"{0} couldn't open these files", name); }
 wchar_t *str_created(const wchar_t *name) { return with_text(L"已创建 {0}", L"Created {0}", name); }
 wchar_t *str_extracted_to(const wchar_t *name) { return with_text(L"已解压到 {0}", L"Extracted to {0}", name); }
 wchar_t *str_images_already_format(const wchar_t *format) { return with_text(L"图片已经是 {0}，无需转换", L"The images are already {0}", format); }
@@ -192,14 +192,14 @@ wchar_t *str_images_compressed(int count, const wchar_t *size)
 
 wchar_t *str_images_skipped_same_format(int count, const wchar_t *format)
 {
-    LocFormat chinese = { L"，{0} 张本来就是 {1}", 2, { ARG_INT(count), ARG_TEXT(format) } };
+    LocFormat chinese = { L"，{0} 张已是 {1}", 2, { ARG_INT(count), ARG_TEXT(format) } };
     LocFormat english = { L", {0} already {1}", 2, { ARG_INT(count), ARG_TEXT(format) } };
     return trf(&chinese, &english);
 }
 
 wchar_t *str_images_skipped_small(int count)
 {
-    return numbered(L"，{0} 张本来就符合", count == 1 ? L", {0} already fits" : L", {0} already fit", count);
+    return numbered(L"，{0} 张已符合大小", count == 1 ? L", {0} already fits" : L", {0} already fit", count);
 }
 
 wchar_t *str_images_failed(int count) { return numbered(L"，{0} 张无法读取", L", {0} couldn't be read", count); }
@@ -221,7 +221,7 @@ wchar_t *str_watch_peek_tooltip(int count)
     return counted(L"{0} 个新文件 · 点击打开，右键收起", L"{0} · Click to open, right-click to dismiss", count, L"new file", L"new files");
 }
 
-// ───────────── 最近关闭的置物架、合并 ─────────────
+/* 最近关闭的置物架、合并 */
 
 wchar_t *str_history_entry_title(const wchar_t *first, int count)
 {
@@ -244,7 +244,7 @@ wchar_t *str_history_date(int month, int day)
     static const wchar_t *const months[12] = { L"Jan", L"Feb", L"Mar", L"Apr", L"May", L"Jun", L"Jul", L"Aug", L"Sep", L"Oct", L"Nov", L"Dec" };
     wchar_t english_text[16];
     swprintf(english_text, ARRAYSIZE(english_text), L"%ls %d", months[(month - 1) % 12], day);
-    // 英文是现成的日期（C# 版按 en-US 的 "MMM d" 写好再交给语言包），中文按月和日填进模板。
+    // 英文使用 en-US "MMM d" 格式，中文按月日填入模板。
     LocFormat chinese = { L"{0}月{1}日", 2, { ARG_INT(month), ARG_INT(day) } };
     LocFormat english = { english_text, 0, { ARG_INT(0) } };
     return trf(&chinese, &english);
@@ -268,7 +268,7 @@ wchar_t *str_restored(int added, int unavailable)
 
 wchar_t *str_merged_shelves(int count) { return counted(L"已合并 {0} 项", L"Merged {0}", count, L"item", L"items"); }
 
-// ───────────── 主窗口 ─────────────
+/* 主窗口 */
 
 wchar_t *str_version(const wchar_t *version) { return with_text(L"版本 {0}", L"Version {0}", version); }
 wchar_t *str_update_latest(const wchar_t *version) { return with_text(L"已经是最新版本（{0}）", L"You have the latest version ({0})", version); }
@@ -276,7 +276,6 @@ wchar_t *str_update_available(const wchar_t *version) { return with_text(L"有�
 
 wchar_t *str_status_running_detail(int trigger, const wchar_t *hotkey)
 {
-    // 与 C# 版一样，括号里的快捷键一句是填进模板的参数。
     wchar_t chinese_tail[96] = L"", english_tail[128] = L"";
     const wchar_t *chinese_template, *english_template;
     switch (trigger)
@@ -285,13 +284,15 @@ wchar_t *str_status_running_detail(int trigger, const wchar_t *hotkey)
             chinese_template = L"拖住文件并快速晃动鼠标{0}";
             english_template = L"Drag a file and shake the mouse{0}";
             if (hotkey) swprintf(chinese_tail, ARRAYSIZE(chinese_tail), L"，或按 %ls 打开置物架", hotkey);
-            if (hotkey) swprintf(english_tail, ARRAYSIZE(english_tail), L", or press %ls to open a shelf", hotkey);
+            if (hotkey)
+                swprintf(english_tail, ARRAYSIZE(english_tail), L", or press %ls to open a shelf", hotkey);
             break;
         case TRIGGER_EDGE:
             chinese_template = L"把文件拖到屏幕边缘停一下{0}";
             english_template = L"Drag a file to the edge of the screen and pause{0}";
             if (hotkey) swprintf(chinese_tail, ARRAYSIZE(chinese_tail), L"，或按 %ls 打开置物架", hotkey);
-            if (hotkey) swprintf(english_tail, ARRAYSIZE(english_tail), L", or press %ls to open a shelf", hotkey);
+            if (hotkey)
+                swprintf(english_tail, ARRAYSIZE(english_tail), L", or press %ls to open a shelf", hotkey);
             break;
         default:
             chinese_template = L"拖住文件晃一晃，或拖到屏幕边缘停一下{0}";
@@ -315,7 +316,11 @@ wchar_t *str_general_summary(int language, bool start_with_windows, const wchar_
 {
     WStr text = {0};
     join_part(&text, language == LANGUAGE_CHINESE ? L"中文" : language == LANGUAGE_ENGLISH ? L"English" : tr(L"语言跟随系统", L"System language"));
+#ifdef _WIN32
     join_part(&text, start_with_windows ? tr(L"开机启动", L"Starts with Windows") : tr(L"不开机启动", L"Doesn't start with Windows"));
+#else
+    join_part(&text, start_with_windows ? tr(L"开机启动", L"Starts at login") : tr(L"不开机启动", L"Doesn't start at login"));
+#endif
     join_part(&text, hotkey && *hotkey ? hotkey : S(STR_HotkeyNotSet));
     return wstr_take(&text);
 }
@@ -356,7 +361,12 @@ wchar_t *str_appearance_summary(int look, int theme, const wchar_t *accent)
     join_part(&text, theme == THEME_LIGHT ? S(STR_ThemeLight) : theme == THEME_DARK ? S(STR_ThemeDark) : tr(L"主题跟随系统", L"System theme"));
     // 没有自选时简洁跟随 Windows，纸牌用钴蓝；"system" 两种风格都跟随 Windows。
     bool system = wcs_equal(accent, L"system") || (!accent && look != 1);
-    join_part(&text, system ? tr(L"Windows 强调色", L"Windows accent color") : !accent ? S(STR_AccentCobalt) : tr(L"自选强调色", L"Custom accent color"));
+#ifdef _WIN32
+    const wchar_t *system_accent = tr(L"Windows 强调色", L"Windows accent color");
+#else
+    const wchar_t *system_accent = tr(L"系统强调色", L"System accent color");
+#endif
+    join_part(&text, system ? system_accent : !accent ? S(STR_AccentCobalt) : tr(L"自选强调色", L"Custom accent color"));
     return wstr_take(&text);
 }
 
@@ -367,7 +377,6 @@ wchar_t *str_history_count(int count)
 
 wchar_t *str_history_card_detail(int count, const wchar_t *time)
 {
-    // C# 版直接拼起来，不经过语言包。
     wchar_t *items = str_item_count(count);
     WStr text = {0};
     wstr_appendf(&text, L"%ls · %ls", items, time ? time : L"");

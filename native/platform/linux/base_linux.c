@@ -28,7 +28,7 @@
 #include <unistd.h>
 #include <wctype.h>
 
-// ───────────── 错误码 ─────────────
+/* 错误码 */
 
 static _Thread_local DWORD thread_error;
 
@@ -72,32 +72,11 @@ static void set_error_from_errno(void)
     SetLastError(error_from_errno(errno));
 }
 
-// ───────────── 内存 ─────────────
+/* 内存 */
 
-void *xalloc(size_t size)
-{
-    void *pointer = malloc(size ? size : 1);
-    if (!pointer) abort();
-    return pointer;
-}
+/* UTF-8 / UTF-32 */
 
-void *xcalloc(size_t count, size_t size)
-{
-    void *pointer = calloc(count ? count : 1, size ? size : 1);
-    if (!pointer) abort();
-    return pointer;
-}
-
-void *xrealloc(void *pointer, size_t size)
-{
-    void *result = realloc(pointer, size ? size : 1);
-    if (!result) abort();
-    return result;
-}
-
-// ───────────── UTF-8 / UTF-32 ─────────────
-
-/// 把一个码位写成 UTF-8；返回写出的字节数。不合法的码位写成 U+FFFD。
+// 把一个码位写成 UTF-8；返回写出的字节数。不合法的码位写成 U+FFFD。
 static size_t encode_utf8(uint32_t code, char *out)
 {
     if (code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF)) code = 0xFFFD;
@@ -138,7 +117,7 @@ char *utf8_from_wide(const wchar_t *text, size_t *length)
     return result;
 }
 
-/// 读一个 UTF-8 字符；不合法时返回 U+FFFD 并只前进一个字节。
+// 读一个 UTF-8 字符；不合法时返回 U+FFFD 并只前进一个字节。
 static uint32_t decode_utf8(const unsigned char *text, size_t length, size_t *used)
 {
     unsigned char first = text[0];
@@ -208,7 +187,7 @@ wchar_t *wide_from_utf8(const char *text, size_t length)
     return result;
 }
 
-/// UTF-16 LE 字节 → UTF-32，处理代理对。file_read_text 读 Windows 写下的 UTF-16 设置文件时用。
+// UTF-16 LE 字节 → UTF-32，处理代理对。file_read_text 读 Windows 写下的 UTF-16 设置文件时用。
 static wchar_t *wide_from_utf16le(const unsigned char *bytes, size_t length)
 {
     size_t units = length / 2;
@@ -257,117 +236,7 @@ static wchar_t *wide_from_utf16be(const unsigned char *bytes, size_t length)
     return result;
 }
 
-// ───────────── 字符串 ─────────────
-
-wchar_t *wcs_dup_n(const wchar_t *text, size_t length)
-{
-    wchar_t *copy = xalloc((length + 1) * sizeof(wchar_t));
-    if (length) memcpy(copy, text, length * sizeof(wchar_t));
-    copy[length] = 0;
-    return copy;
-}
-
-wchar_t *wcs_dup(const wchar_t *text)
-{
-    return text ? wcs_dup_n(text, wcslen(text)) : NULL;
-}
-
-bool wchar_is_white_space(wchar_t character)
-{
-    if (character == L' ' || (character >= 0x09 && character <= 0x0D)) return true;
-    if (character < 0x85) return false;
-    return character == 0x85 || character == 0xA0 || character == 0x1680 || (character >= 0x2000 && character <= 0x200A) ||
-           character == 0x2028 || character == 0x2029 || character == 0x202F || character == 0x205F || character == 0x3000;
-}
-
-wchar_t *wcs_trim_dup(const wchar_t *text)
-{
-    if (!text) return NULL;
-    while (*text && wchar_is_white_space(*text)) text++;
-    size_t length = wcslen(text);
-    while (length > 0 && wchar_is_white_space(text[length - 1])) length--;
-    return wcs_dup_n(text, length);
-}
-
-bool wcs_is_blank(const wchar_t *text)
-{
-    if (!text) return true;
-    for (; *text; text++)
-        if (!wchar_is_white_space(*text)) return false;
-    return true;
-}
-
-static wchar_t ordinal_fold(wchar_t character)
-{
-    return (wchar_t)towlower((wint_t)character);
-}
-
-/// 与 CompareStringOrdinal(ignore_case=TRUE) 的大小关系一致：只比字符的序数，不加语言规则。
-static int ordinal_compare_n(const wchar_t *first, size_t first_length, const wchar_t *second, size_t second_length, bool ignore_case)
-{
-    size_t length = first_length < second_length ? first_length : second_length;
-    for (size_t index = 0; index < length; index++)
-    {
-        wchar_t a = ignore_case ? ordinal_fold(first[index]) : first[index];
-        wchar_t b = ignore_case ? ordinal_fold(second[index]) : second[index];
-        if (a != b) return a < b ? -1 : 1;
-    }
-    if (first_length == second_length) return 0;
-    return first_length < second_length ? -1 : 1;
-}
-
-const wchar_t *wcs_find_ignore_case(const wchar_t *text, const wchar_t *part)
-{
-    size_t part_length = wcslen(part);
-    if (part_length == 0) return text;
-    for (const wchar_t *cursor = text; *cursor; cursor++)
-    {
-        size_t left = wcslen(cursor);
-        if (left < part_length) break;
-        if (ordinal_compare_n(cursor, part_length, part, part_length, true) == 0) return cursor;
-    }
-    return NULL;
-}
-
-bool wcs_equal(const wchar_t *first, const wchar_t *second)
-{
-    if (!first || !second) return first == second;
-    return wcscmp(first, second) == 0;
-}
-
-bool wcs_equal_ignore_case(const wchar_t *first, const wchar_t *second)
-{
-    if (!first || !second) return first == second;
-    return ordinal_compare_n(first, wcslen(first), second, wcslen(second), true) == 0;
-}
-
-static void wstr_reserve(WStr *string, size_t extra)
-{
-    size_t needed = string->length + extra + 1;
-    if (needed <= string->capacity) return;
-    size_t capacity = string->capacity ? string->capacity * 2 : 64;
-    while (capacity < needed) capacity *= 2;
-    string->data = xrealloc(string->data, capacity * sizeof(wchar_t));
-    string->capacity = capacity;
-}
-
-void wstr_append_n(WStr *string, const wchar_t *text, size_t length)
-{
-    wstr_reserve(string, length);
-    if (length) memcpy(string->data + string->length, text, length * sizeof(wchar_t));
-    string->length += length;
-    string->data[string->length] = 0;
-}
-
-void wstr_append(WStr *string, const wchar_t *text)
-{
-    if (text) wstr_append_n(string, text, wcslen(text));
-}
-
-void wstr_append_char(WStr *string, wchar_t character)
-{
-    wstr_append_n(string, &character, 1);
-}
+/* 字符串 */
 
 void wstr_appendv(WStr *string, const wchar_t *format, va_list arguments)
 {
@@ -395,126 +264,7 @@ void wstr_appendv(WStr *string, const wchar_t *format, va_list arguments)
     free(translated);
 }
 
-void wstr_appendf(WStr *string, const wchar_t *format, ...)
-{
-    va_list arguments;
-    va_start(arguments, format);
-    wstr_appendv(string, format, arguments);
-    va_end(arguments);
-}
-
-wchar_t *wstr_take(WStr *string)
-{
-    wchar_t *result = string->data ? string->data : wcs_dup(L"");
-    string->data = NULL;
-    string->length = string->capacity = 0;
-    return result;
-}
-
-void wstr_free(WStr *string)
-{
-    free(string->data);
-    string->data = NULL;
-    string->length = string->capacity = 0;
-}
-
-void strlist_add_owned(StrList *list, wchar_t *text)
-{
-    if (list->count == list->capacity)
-    {
-        list->capacity = list->capacity ? list->capacity * 2 : 8;
-        list->items = xrealloc(list->items, (size_t)list->capacity * sizeof(wchar_t *));
-    }
-    list->items[list->count++] = text;
-}
-
-void strlist_add(StrList *list, const wchar_t *text)
-{
-    strlist_add_owned(list, wcs_dup(text ? text : L""));
-}
-
-void strlist_clear(StrList *list)
-{
-    for (int index = 0; index < list->count; index++) free(list->items[index]);
-    free(list->items);
-    list->items = NULL;
-    list->count = list->capacity = 0;
-}
-
-void strlist_clone(StrList *target, const StrList *source)
-{
-    memset(target, 0, sizeof(*target));
-    for (int index = 0; index < source->count; index++) strlist_add(target, source->items[index]);
-}
-
-int strlist_index_of(const StrList *list, const wchar_t *text, bool ignore_case)
-{
-    for (int index = 0; index < list->count; index++)
-        if (ignore_case ? wcs_equal_ignore_case(list->items[index], text) : wcs_equal(list->items[index], text)) return index;
-    return -1;
-}
-
-bool strlist_equal(const StrList *first, const StrList *second, bool ignore_case)
-{
-    if (first->count != second->count) return false;
-    for (int index = 0; index < first->count; index++)
-    {
-        const wchar_t *a = first->items[index], *b = second->items[index];
-        if (!(ignore_case ? wcs_equal_ignore_case(a, b) : wcs_equal(a, b))) return false;
-    }
-    return true;
-}
-
-static int text_set_find(const TextSet *set, const wchar_t *text, bool *found)
-{
-    int low = 0, high = set->count;
-    *found = false;
-    while (low < high)
-    {
-        int middle = low + (high - low) / 2;
-        int order = ordinal_compare_n(set->items[middle], wcslen(set->items[middle]), text, wcslen(text), set->ignore_case);
-        if (order == 0)
-        {
-            *found = true;
-            return middle;
-        }
-        if (order < 0) low = middle + 1;
-        else high = middle;
-    }
-    return low;
-}
-
-bool text_set_add(TextSet *set, const wchar_t *text)
-{
-    bool found;
-    int at = text_set_find(set, text, &found);
-    if (found) return false;
-    if (set->count == set->capacity)
-    {
-        set->capacity = set->capacity ? set->capacity * 2 : 64;
-        set->items = xrealloc((void *)set->items, (size_t)set->capacity * sizeof(const wchar_t *));
-    }
-    memmove(&set->items[at + 1], &set->items[at], (size_t)(set->count - at) * sizeof(const wchar_t *));
-    set->items[at] = text;
-    set->count++;
-    return true;
-}
-
-bool text_set_contains(const TextSet *set, const wchar_t *text)
-{
-    bool found;
-    text_set_find(set, text, &found);
-    return found;
-}
-
-void text_set_clear(TextSet *set)
-{
-    free((void *)set->items);
-    set->items = NULL;
-    set->count = set->capacity = 0;
-}
-
-// ───────────── 路径 ─────────────
+/* 路径 */
 
 static bool is_separator(wchar_t character)
 {
@@ -548,14 +298,7 @@ wchar_t *path_directory(const wchar_t *path)
     return wcs_dup_n(path, length);
 }
 
-wchar_t *path_file_stem(const wchar_t *path)
-{
-    const wchar_t *name = path_file_name(path);
-    const wchar_t *dot = wcsrchr(name, L'.');
-    return dot ? wcs_dup_n(name, (size_t)(dot - name)) : wcs_dup(name);
-}
-
-/// 路径 → 给 POSIX 用的 UTF-8 字节。调用方 free。
+// 路径 → 给 POSIX 用的 UTF-8 字节。调用方 free。
 static char *path_bytes(const wchar_t *path)
 {
     return utf8_from_wide(path, NULL);
@@ -567,7 +310,7 @@ wchar_t *path_for_io(const wchar_t *path)
     return path ? wcs_dup(path) : NULL;
 }
 
-// ───────────── 句柄 ─────────────
+/* 句柄 */
 
 typedef struct FindState
 {
@@ -723,7 +466,7 @@ BOOL FlushFileBuffers(HANDLE handle)
     return TRUE;
 }
 
-// ───────────── 文件属性 ─────────────
+/* 文件属性 */
 
 static void filetime_from_timespec(const struct timespec *time, FILETIME *file_time)
 {
@@ -812,7 +555,7 @@ BOOL SetFileAttributesW(LPCWSTR path, DWORD attributes)
     return TRUE;
 }
 
-// ───────────── 目录枚举 ─────────────
+/* 目录枚举 */
 
 static void fill_find_data(const char *directory, const char *name, WIN32_FIND_DATAW *data)
 {
@@ -838,7 +581,7 @@ static void fill_find_data(const char *directory, const char *name, WIN32_FIND_D
     free(wide_name);
 }
 
-/// 一次 FindFirstFile：把目录和通配符拆开，打开目录。
+// 一次 FindFirstFile：把目录和通配符拆开，打开目录。
 static HANDLE find_first(LPCWSTR pattern, WIN32_FIND_DATAW *data)
 {
     if (!pattern || !data)
@@ -861,7 +604,7 @@ static HANDLE find_first(LPCWSTR pattern, WIN32_FIND_DATAW *data)
     {
         free(pattern_bytes);
         pattern_bytes = xalloc(2);
-        strcpy(pattern_bytes, "*");
+        memcpy(pattern_bytes, "*", 2);
     }
     free(directory);
 
@@ -942,7 +685,7 @@ BOOL FindClose(HANDLE find)
     return TRUE;
 }
 
-// ───────────── 目录和文件操作 ─────────────
+/* 目录和文件操作 */
 
 BOOL CreateDirectoryW(LPCWSTR path, SECURITY_ATTRIBUTES *security)
 {
@@ -1153,7 +896,7 @@ BOOL GetFileInformationByHandle(HANDLE handle, BY_HANDLE_FILE_INFORMATION *infor
     return TRUE;
 }
 
-// ───────────── io_*：先换成长路径再调用 ─────────────
+/* io_*：先换成长路径再调用 */
 
 HANDLE io_create_file(const wchar_t *path, DWORD access, DWORD share, SECURITY_ATTRIBUTES *security, DWORD disposition, DWORD flags, HANDLE template_file)
 {
@@ -1256,18 +999,7 @@ BOOL io_disk_free_space(const wchar_t *directory, ULARGE_INTEGER *available, ULA
     return ok;
 }
 
-// ───────────── 路径判断和创建 ─────────────
-
-bool path_exists(const wchar_t *path)
-{
-    return io_get_attributes(path) != INVALID_FILE_ATTRIBUTES;
-}
-
-bool path_is_directory(const wchar_t *path)
-{
-    DWORD attributes = io_get_attributes(path);
-    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
-}
+/* 路径判断和创建 */
 
 bool find_data_is_link(const WIN32_FIND_DATAW *data)
 {
@@ -1294,7 +1026,7 @@ bool directory_create(const wchar_t *path)
     return GetLastError() == ERROR_ALREADY_EXISTS || GetLastError() == ERROR_FILE_EXISTS;
 }
 
-// ───────────── 设置文件 ─────────────
+/* 设置文件 */
 
 wchar_t *file_read_text(const wchar_t *path, size_t maximum)
 {
@@ -1331,50 +1063,98 @@ bool file_name_is_reserved(const wchar_t *name)
     return false;
 }
 
-void file_keep_unreadable(const wchar_t *path)
-{
-    WStr backup = {0};
-    wstr_appendf(&backup, L"%ls.bad", path);
-    if (io_copy_file(path, backup.data, FALSE)) log_error(L"原来的文件已另存为 %ls", backup.data);
-    else log_win32_error(L"无法另存读不懂的文件", GetLastError());
-    wstr_free(&backup);
-}
-
 bool file_write_atomic(const wchar_t *path, const void *data, size_t length)
 {
     wchar_t *directory = path_directory(path);
     if (directory) directory_create(directory);
-    free(directory);
 
-    WStr temporary = {0};
-    wstr_append(&temporary, path);
-    wstr_append(&temporary, L".tmp");
-    bool succeeded = false;
-    HANDLE file = io_create_file(temporary.data, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (file != INVALID_HANDLE_VALUE)
+    char *target = path_bytes(path);
+    char *directory_bytes = directory ? path_bytes(directory) : NULL;
+    free(directory);
+    if (!target)
     {
-        DWORD written = 0;
-        succeeded = WriteFile(file, data, (DWORD)length, &written, NULL) && written == length;
-        // 先落盘再换名字：突然断电时不会留下一个空的新文件。
-        if (succeeded) succeeded = FlushFileBuffers(file) != 0;
-        DWORD error = GetLastError();
-        CloseHandle(file);
+        free(directory_bytes);
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return false;
+    }
+
+    size_t target_length = strlen(target);
+    char *temporary = xalloc(target_length + 12);
+    snprintf(temporary, target_length + 12, "%s.XXXXXX", target);
+
+    struct stat existing;
+    bool has_existing = stat(target, &existing) == 0 && S_ISREG(existing.st_mode);
+
+    bool succeeded = false;
+    int saved_errno = 0;
+    int fd = mkstemp(temporary);
+    if (fd >= 0)
+    {
+        const unsigned char *bytes = data;
+        size_t written = 0;
+        succeeded = true;
+        while (written < length)
+        {
+            ssize_t part = write(fd, bytes + written, length - written);
+            if (part < 0)
+            {
+                if (errno == EINTR) continue;
+                saved_errno = errno;
+                succeeded = false;
+                break;
+            }
+            if (part == 0)
+            {
+                saved_errno = EIO;
+                succeeded = false;
+                break;
+            }
+            written += (size_t)part;
+        }
+        // 新建文件保留 mkstemp 的 0600，覆盖已有文件时沿用原权限，避免绕过 umask 暴露私有配置和历史记录。
+        if (succeeded && has_existing) (void)fchmod(fd, existing.st_mode & 0777);
+        if (succeeded && fsync(fd) != 0)
+        {
+            saved_errno = errno;
+            succeeded = false;
+        }
+        if (close(fd) != 0 && succeeded)
+        {
+            saved_errno = errno;
+            succeeded = false;
+        }
         if (succeeded)
         {
-            succeeded = io_move_file(temporary.data, path, MOVEFILE_REPLACE_EXISTING) != 0;
-            error = GetLastError();
+            if (rename(temporary, target) != 0)
+            {
+                saved_errno = errno;
+                succeeded = false;
+            }
+            else if (directory_bytes)
+            {
+                int dir_fd = open(directory_bytes, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+                if (dir_fd >= 0)
+                {
+                    (void)fsync(dir_fd);
+                    close(dir_fd);
+                }
+            }
         }
-        if (!succeeded)
-        {
-            io_delete_file(temporary.data);
-            SetLastError(error);
-        }
+        if (!succeeded) unlink(temporary);
     }
-    wstr_free(&temporary);
+    else
+    {
+        saved_errno = errno;
+    }
+
+    free(temporary);
+    free(target);
+    free(directory_bytes);
+    if (!succeeded) SetLastError(error_from_errno(saved_errno));
     return succeeded;
 }
 
-// ───────────── 环境变量和目录 ─────────────
+/* 环境变量和目录 */
 
 wchar_t *env_get(const wchar_t *name)
 {
@@ -1385,7 +1165,7 @@ wchar_t *env_get(const wchar_t *name)
     return wide_from_utf8(value, strlen(value));
 }
 
-/// XDG 目录：变量有值时用它，否则用 $HOME 下的默认位置。
+// XDG 目录：变量有值时用它，否则用 $HOME 下的默认位置。
 static wchar_t *xdg_directory(const char *variable, const char *fallback)
 {
     const char *root = getenv(variable);
@@ -1455,15 +1235,7 @@ wchar_t *executable_path(void)
     }
 }
 
-wchar_t *executable_directory(void)
-{
-    wchar_t *path = executable_path();
-    wchar_t *directory = path_directory(path);
-    free(path);
-    return directory ? directory : wcs_dup(L".");
-}
-
-// ───────────── 时间 ─────────────
+/* 时间 */
 
 static uint64_t ticks_from_timespec(const struct timespec *time)
 {
@@ -1621,7 +1393,7 @@ LANGID GetUserDefaultUILanguage(void)
     return MAKELANGID(LANG_ENGLISH, 1);
 }
 
-// ───────────── 标识 ─────────────
+/* 标识 */
 
 wchar_t *new_guid_text(void)
 {
@@ -1657,7 +1429,7 @@ wchar_t *new_guid_text(void)
     return text;
 }
 
-// ───────────── 后台保存 ─────────────
+/* 后台保存 */
 
 static void *save_queue_thread(void *parameter)
 {
@@ -1701,7 +1473,8 @@ void save_queue_post(SaveQueue *queue, const wchar_t *path, char *data, size_t l
     if (!queue->thread_started)
     {
         // 开不了线程时就在这里写，不能丢掉这次保存。
-        if (!file_write_atomic(queue->path, queue->data, queue->length)) log_win32_error(queue->failure_message, GetLastError());
+        if (!file_write_atomic(queue->path, queue->data, queue->length))
+            log_win32_error(queue->failure_message, GetLastError());
         free(queue->path);
         free(queue->data);
         queue->path = NULL;
@@ -1756,32 +1529,65 @@ DWORD GetTempPathW(DWORD length, LPWSTR buffer)
     return result;
 }
 
+static char *normalize_posix_path(const char *path)
+{
+    char *joined = NULL;
+    if (path[0] == '/')
+    {
+        joined = strdup(path);
+    }
+    else
+    {
+        char *current = getcwd(NULL, 0);
+        if (!current) return NULL;
+        size_t need = strlen(current) + 1 + strlen(path) + 1;
+        joined = xalloc(need);
+        snprintf(joined, need, "%s/%s", current, path);
+        free(current);
+    }
+    if (!joined) return NULL;
+
+    // 词法规范化：折叠多余斜杠、. 和 ..，但不跟随符号链接，和 Windows 的 GetFullPathNameW 语义一致。
+    GPtrArray *parts = g_ptr_array_new();
+    char *cursor = joined;
+    while (*cursor)
+    {
+        while (*cursor == '/') cursor++;
+        if (!*cursor) break;
+        char *start = cursor;
+        while (*cursor && *cursor != '/') cursor++;
+        if (*cursor) *cursor++ = 0;
+        if (strcmp(start, ".") == 0) continue;
+        if (strcmp(start, "..") == 0)
+        {
+            if (parts->len > 0) g_ptr_array_remove_index(parts, parts->len - 1);
+            continue;
+        }
+        g_ptr_array_add(parts, start);
+    }
+
+    GString *out = g_string_new("/");
+    for (guint index = 0; index < parts->len; index++)
+    {
+        if (index > 0) g_string_append_c(out, '/');
+        g_string_append(out, parts->pdata[index]);
+    }
+    g_ptr_array_free(parts, TRUE);
+    free(joined);
+    return g_string_free(out, FALSE);
+}
+
 DWORD GetFullPathNameW(LPCWSTR path, DWORD length, LPWSTR buffer, LPWSTR *file_part)
 {
     if (!path || !*path) return 0;
     size_t utf8_length = 0;
     char *utf8 = utf8_from_wide(path, &utf8_length);
     if (!utf8) return 0;
-    char *resolved = realpath(utf8, NULL);
-    char *full = NULL;
-    if (resolved) full = resolved;
-    else if (utf8[0] == '/') full = strdup(utf8);
-    else
-    {
-        // realpath 要求路径存在；不存在的相对路径就拼上当前目录。
-        char *current = getcwd(NULL, 0);
-        if (current)
-        {
-            size_t need = strlen(current) + 1 + utf8_length + 1;
-            full = xalloc(need);
-            snprintf(full, need, "%s/%s", current, utf8);
-            free(current);
-        }
-    }
+    char *full = normalize_posix_path(utf8);
     free(utf8);
     if (!full) return 0;
     wchar_t *wide = wide_from_utf8(full, strlen(full));
-    free(full);
+    g_free(full);
     if (!wide) return 0;
     DWORD needed = (DWORD)wcslen(wide) + 1;
     if (buffer && length >= needed)
@@ -1797,9 +1603,9 @@ DWORD GetFullPathNameW(LPCWSTR path, DWORD length, LPWSTR buffer, LPWSTR *file_p
     return needed;
 }
 
-// ───────────── 路径（文件操作还在 M4） ─────────────
+/* 路径 */
 
-/// 绝对路径；纯逻辑，和 Windows 版的写法一样。返回值由调用方 free。
+// 绝对路径；纯逻辑，和 Windows 版的写法一样。返回值由调用方 free。
 wchar_t *path_full(const wchar_t *path)
 {
     DWORD length = GetFullPathNameW(path, 0, NULL, NULL);
@@ -1838,7 +1644,7 @@ bool path_is_available(const wchar_t *path)
     return !wcs_is_blank(path) && path_exists(path);
 }
 
-/// 在 directory 里找一个还没被占用的名字：基名、基名 (2)、…。返回值由调用方 free。
+// 在 directory 里找一个还没被占用的名字：基名、基名 (2)、…。返回值由调用方 free。
 wchar_t *path_available(const wchar_t *directory, const wchar_t *base_name, const wchar_t *extension)
 {
     WStr name = {0};
@@ -1856,7 +1662,7 @@ wchar_t *path_available(const wchar_t *directory, const wchar_t *base_name, cons
     return candidate;
 }
 
-/// 临时附件处理后的保存位置：xdg-user-dirs 的下载文件夹，没有配置时用 ~/Downloads。
+// 临时附件处理后的保存位置：xdg-user-dirs 的下载文件夹，没有配置时用 ~/Downloads。
 wchar_t *persistent_output_directory(void)
 {
     const char *downloads = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);

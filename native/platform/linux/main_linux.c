@@ -29,9 +29,9 @@
 static GtkApplication *application;
 static bool command_line_seen;      // 第一次是启动（开机自启、点图标），之后再启动就是用户又点了一次
 
-// ───────────── 命令行 ─────────────
+/* 命令行 */
 
-/// 调试用：打印共享代码看到的全局光标位置和工作区，不开窗口。
+// 调试用：打印共享代码看到的全局光标位置和工作区，不开窗口。
 static void print_cursor(GApplicationCommandLine *command_line)
 {
     POINT cursor;
@@ -62,7 +62,7 @@ static void print_monitors(GApplicationCommandLine *command_line)
     }
 }
 
-/// 调试用：打印前台窗口的应用标识和有窗口的程序，不开窗口。
+// 调试用：打印前台窗口的应用标识和有窗口的程序，不开窗口。
 static void print_foreground(GApplicationCommandLine *command_line)
 {
     char *reply = hyprland_request("j/activewindow");
@@ -86,7 +86,7 @@ static void print_foreground(GApplicationCommandLine *command_line)
     strlist_clear(&apps);
 }
 
-/// 一次性的命令（--version、--cursor…）：第一次启动时打印完就退出；已经有实例在跑时只打印，不打扰它。
+// 一次性的命令（--version、--cursor…）：第一次启动时打印完就退出；已经有实例在跑时只打印，不打扰它。
 static void finish_one_shot(void)
 {
     if (!command_line_seen) g_application_quit(G_APPLICATION(application));
@@ -105,7 +105,8 @@ static int on_command_line(GApplication *app, GApplicationCommandLine *command_l
     for (int index = 1; index < argc; index++)
     {
         if (strcmp(argv[index], "--shelf") == 0) show_shelf = true;
-        else if (strcmp(argv[index], "--version") == 0 || strcmp(argv[index], "-v") == 0) print_version = true;
+        else if (strcmp(argv[index], "--version") == 0 || strcmp(argv[index], "-v") == 0)
+            print_version = true;
         else if (strcmp(argv[index], "--cursor") == 0) show_cursor = true;
         else if (strcmp(argv[index], "--monitors") == 0) show_monitors = true;
         else if (strcmp(argv[index], "--foreground") == 0) show_foreground = true;
@@ -205,7 +206,14 @@ static void on_startup(GApplication *app, gpointer data)
     // 初始风格和配色跟着设置走，两种风格（简洁、纸牌）在同一个程序里，见 theme.h 的 Look。
     const AppSettings *settings = app_settings();
     theme_initialize(settings->theme, settings->accent_color, (Look)settings->look);
-    language_set_mode(LANGUAGE_SYSTEM);
+    language_set_mode(settings->language);
+    // 语言包也在启动时就装上，不用等打开设置窗口（设置窗口每次打开时会再找一遍）。
+    wchar_t *data_folder = settings_data_directory();
+    wchar_t *packs = path_join(data_folder, LANGUAGE_PACK_FOLDER);
+    language_packs_reload(packs);
+    language_set_pack(language_packs_find(settings->language_pack));
+    free(packs);
+    free(data_folder);
     shelf_history_load(NULL);
     shelves_prewarm();
     app_start(NULL, true);
@@ -222,7 +230,7 @@ static void on_shutdown(GApplication *app, gpointer data)
     ui_close_all_windows();
 }
 
-/// 收到 SIGTERM / SIGINT（例如注销、systemctl stop）时正常退出，收掉 Hyprland 的绑定和托盘图标。
+// 收到 SIGTERM / SIGINT（例如注销、systemctl stop）时正常退出，收掉 Hyprland 的绑定和托盘图标。
 static gboolean on_terminate(gpointer data)
 {
     (void)data;

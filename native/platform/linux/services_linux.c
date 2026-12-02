@@ -6,9 +6,11 @@
 
 #include "app.h"
 #include "archive.h"
+#include "attachment_cache.h"
 #include "base.h"
 #include "clipboard.h"
 #include "drop_data.h"
+#include "file_dialog.h"
 #include "file_ops.h"
 #include "folder_watch.h"
 #include "foreground_linux.h"
@@ -32,9 +34,9 @@
 
 // 主窗口本身在 main_window.c 里，这里不需要再提供 main_window_ui。
 
-// ───────────── 通知状态和图标 ─────────────
+/* 通知状态和图标 */
 
-/// 前台全屏（游戏、演示）时算“忙”，其余的勿扰状态交给通知服务自己判断。
+// 前台全屏（游戏、演示）时算“忙”，其余的勿扰状态交给通知服务自己判断。
 HRESULT SHQueryUserNotificationState(QUERY_USER_NOTIFICATION_STATE *state)
 {
     if (!state) return E_POINTER;
@@ -42,7 +44,7 @@ HRESULT SHQueryUserNotificationState(QUERY_USER_NOTIFICATION_STATE *state)
     return S_OK;
 }
 
-/// Linux 上没有嵌在可执行文件里的图标资源。
+// Linux 上没有嵌在可执行文件里的图标资源。
 HMODULE GetModuleHandleW(LPCWSTR name)
 {
     (void)name;
@@ -67,7 +69,7 @@ HICON LoadImageW(HMODULE instance, LPCWSTR name, UINT type, int width, int heigh
     return NULL;
 }
 
-/// 消息框：用 GTK 的提示对话框，不阻塞调用方。
+// 消息框：用 GTK 的提示对话框，不阻塞调用方。
 int MessageBoxW(HWND owner, LPCWSTR text, LPCWSTR caption, UINT type)
 {
     (void)owner;
@@ -76,15 +78,17 @@ int MessageBoxW(HWND owner, LPCWSTR text, LPCWSTR caption, UINT type)
     char *message = text ? utf8_from_wide(text, NULL) : NULL;
     GtkAlertDialog *dialog = gtk_alert_dialog_new("%s", message ? message : "");
     gtk_alert_dialog_set_modal(dialog, TRUE);
-    const char *buttons[] = { "好", NULL };
+    char *ok = utf8_from_wide(S(STR_Ok), NULL);
+    const char *buttons[] = { ok ? ok : "OK", NULL };
     gtk_alert_dialog_set_buttons(dialog, buttons);
     gtk_alert_dialog_show(dialog, NULL);
     g_object_unref(dialog);
+    free(ok);
     free(message);
     return 1;
 }
 
-// ───────────── 电源 ─────────────
+/* 电源 */
 
 // Windows 上这里是请系统别给后台进程降频；Linux 没有对应的按进程节能，只记个数供诊断日志用。
 // 不阻止空闲：置物架可以一直开着，阻止了就会一直不锁屏、不休眠。
@@ -116,7 +120,7 @@ void power_follow_process(void)
 {
 }
 
-// ───────────── 探针 ─────────────
+/* 探针 */
 
 // Wayland 上不需要探针窗口：抓手势时 evdev 已经知道按住了鼠标，光标位置由 Hyprland IPC 给出；
 // 这个函数只在别的窗口打开前算一个落在工作区里的位置，保留原来的算法。
@@ -129,134 +133,9 @@ POINT probe_place(POINT center, RECT work, int width, int height)
     return (POINT){ (LONG)rint(left), (LONG)rint(top) };
 }
 
-// ───────────── 快速操作 ─────────────
-
-// 操作的查找和列表：内置操作来自 settings.c，自定义操作跟设置一起读。
-// 真正执行它们（压缩、移动、属性…）要到 M4。
-bool quick_action_find(const wchar_t *id, const AppSettings *settings, QuickAction *action)
-{
-    *action = (QuickAction){0};
-    if (wcs_is_blank(id)) return false;
-    for (int index = 0; index < quick_action_builtin_count(); index++)
-    {
-        if (wcscmp(quick_action_builtin_id(index), id) != 0) continue;
-        action->id = wcs_dup(id);
-        action->type = quick_action_builtin_type(index);
-        return true;
-    }
-    for (int index = 0; index < settings->custom_action_count; index++)
-    {
-        const CustomAction *custom = &settings->custom_actions[index];
-        if (!wcs_equal(custom->id, id)) continue;
-        action->id = wcs_dup(id);
-        action->type = QUICK_ACTION_CUSTOM;
-        action->is_custom = true;
-        custom_action_clone(&action->custom, custom);
-        return true;
-    }
-    return false;
-}
-
-QuickActionList quick_actions_visible(const AppSettings *settings)
-{
-    QuickActionList list = {0};
-    int wanted = settings->quick_action_layout;
-    if (wanted > settings->quick_action_slots.count) wanted = settings->quick_action_slots.count;
-    if (wanted <= 0) return list;
-    list.items = xcalloc((size_t)wanted, sizeof(QuickAction));
-    for (int index = 0; index < wanted; index++)
-        if (quick_action_find(settings->quick_action_slots.items[index], settings, &list.items[list.count])) list.count++;
-    return list;
-}
-
-QuickActionList quick_actions_available(const AppSettings *settings)
-{
-    QuickActionList list = {0};
-    int total = quick_action_builtin_count() + settings->custom_action_count;
-    list.items = xcalloc((size_t)(total > 0 ? total : 1), sizeof(QuickAction));
-    for (int index = 0; index < quick_action_builtin_count(); index++)
-        if (quick_action_find(quick_action_builtin_id(index), settings, &list.items[list.count])) list.count++;
-    for (int index = 0; index < settings->custom_action_count; index++)
-        if (quick_action_find(settings->custom_actions[index].id, settings, &list.items[list.count])) list.count++;
-    return list;
-}
-
-void quick_action_list_free(QuickActionList *list)
-{
-    if (!list) return;
-    for (int index = 0; index < list->count; index++) quick_action_free(&list->items[index]);
-    free(list->items);
-    *list = (QuickActionList){0};
-}
-
-bool quick_action_list_same(const QuickActionList *first, const QuickActionList *second)
-{
-    if (!first || !second || first->count != second->count) return false;
-    for (int index = 0; index < first->count; index++)
-    {
-        const wchar_t *left = first->items[index].id;
-        const wchar_t *right = second->items[index].id;
-        if (!left || !right)
-        {
-            if (left != right) return false;
-            continue;
-        }
-        if (wcscmp(left, right) != 0) return false;
-    }
-    return true;
-}
-
-void quick_action_clone(QuickAction *target, const QuickAction *source)
-{
-    if (!target) return;
-    *target = (QuickAction){0};
-    if (!source) return;
-    target->id = wcs_dup(source->id);
-    target->type = source->type;
-    target->is_custom = source->is_custom;
-    if (source->is_custom) custom_action_clone(&target->custom, &source->custom);
-}
-
-void quick_action_free(QuickAction *action)
-{
-    if (!action) return;
-    free(action->id);
-    if (action->is_custom) custom_action_free(&action->custom);
-    *action = (QuickAction){0};
-}
+/* 快速操作 */
 
 // 图标字形和 Windows 版相同（内置图标字体里重映射了这些码位）。
-#define GLYPH_COMPRESS L"\xF012"
-#define GLYPH_COPY_PATH L"\xE8C8"
-#define GLYPH_MOVE_TO L"\xE8DE"
-#define GLYPH_PROPERTIES L"\xE946"
-#define GLYPH_REVEAL L"\xE838"
-#define GLYPH_COPY_TO L"\xE8B7"
-#define GLYPH_COMPRESS_IMAGE L"\xE8B9"
-#define GLYPH_CONVERT_IMAGE L"\xE8AB"
-#define GLYPH_OPEN_WITH L"\xE7AC"
-
-const wchar_t *quick_action_glyph(const QuickAction *action)
-{
-    if (action->is_custom)
-    {
-        switch (action->custom.kind)
-        {
-            case CUSTOM_ACTION_FOLDER: return action->custom.folder_mode == TRANSFER_COPY ? GLYPH_COPY_TO : GLYPH_MOVE_TO;
-            case CUSTOM_ACTION_COMPRESS_IMAGE: return GLYPH_COMPRESS_IMAGE;
-            case CUSTOM_ACTION_CONVERT_IMAGE: return GLYPH_CONVERT_IMAGE;
-            default: return GLYPH_OPEN_WITH;
-        }
-    }
-    switch (action->type)
-    {
-        case QUICK_ACTION_COMPRESS_ZIP: return GLYPH_COMPRESS;
-        case QUICK_ACTION_COPY_FULL_PATH: return GLYPH_COPY_PATH;
-        case QUICK_ACTION_MOVE_TO: return GLYPH_MOVE_TO;
-        case QUICK_ACTION_REVEAL: return GLYPH_REVEAL;
-        default: return GLYPH_PROPERTIES;
-    }
-}
 
 wchar_t *program_display_name(const wchar_t *path)
 {
@@ -264,245 +143,75 @@ wchar_t *program_display_name(const wchar_t *path)
     return path_file_stem(path);
 }
 
-static const wchar_t *image_format_name(int format)
+// 把每个文件作为一个参数加进 argv；token 不为空时是含 {files} 的参数，按每个文件替换一份。
+static void add_paths(GPtrArray *argv, const StrList *paths, const char *token)
 {
-    return format == IMAGE_FORMAT_PNG ? L"PNG" : L"JPG";
-}
-
-/// 自定义操作按内容生成的简短名称。
-static wchar_t *custom_auto_name(const CustomAction *custom)
-{
-    switch (custom->kind)
+    if (!paths || paths->count == 0) return;
+    char **parts = token ? g_regex_split_simple("\\{files\\}", token, G_REGEX_CASELESS, 0) : NULL;
+    for (int index = 0; index < paths->count; index++)
     {
-        case CUSTOM_ACTION_FOLDER:
-            return wcs_is_blank(custom->folder) ? wcs_dup(S(STR_KindFolder)) : path_folder_name(custom->folder);
-        case CUSTOM_ACTION_COMPRESS_IMAGE:
-        {
-            wchar_t *size = str_image_size_text(custom->image_size_kb);
-            WStr name = {0};
-            wstr_appendf(&name, L"≤ %ls", size);
-            free(size);
-            return wstr_take(&name);
-        }
-        case CUSTOM_ACTION_CONVERT_IMAGE:
-        {
-            WStr name = {0};
-            wstr_appendf(&name, L"→ %ls", image_format_name(custom->image_format));
-            return wstr_take(&name);
-        }
-        default:
-            return wcs_is_blank(custom->program_path) ? wcs_dup(S(STR_KindOpenWith)) : program_display_name(custom->program_path);
+        char *path = utf8_from_wide(paths->items[index], NULL);
+        if (!path) continue;
+        g_ptr_array_add(argv, parts ? g_strjoinv(path, parts) : g_strdup(path));
+        free(path);
     }
+    g_strfreev(parts);
 }
 
-wchar_t *quick_action_label(const QuickAction *action)
+// 直接构造 argv 启动程序：只解析用户配置的参数模板，文件路径原样作为独立参数传入，避免特殊字符注入额外参数。
+static bool launch_program(const wchar_t *program, const wchar_t *arguments_template, const StrList *paths)
 {
-    if (action->is_custom) return !wcs_is_blank(action->custom.name) ? wcs_dup(action->custom.name) : custom_auto_name(&action->custom);
-    switch (action->type)
-    {
-        case QUICK_ACTION_COMPRESS_ZIP: return wcs_dup(S(STR_ActionCompress));
-        case QUICK_ACTION_COPY_FULL_PATH: return wcs_dup(S(STR_ActionCopyPath));
-        case QUICK_ACTION_MOVE_TO: return wcs_dup(S(STR_ActionMoveTo));
-        case QUICK_ACTION_REVEAL: return wcs_dup(S(STR_ActionReveal));
-        default: return wcs_dup(S(STR_ActionProperties));
-    }
-}
-
-wchar_t *quick_action_title(const QuickAction *action)
-{
-    if (!action->is_custom)
-    {
-        if (action->type == QUICK_ACTION_COPY_FULL_PATH) return wcs_dup(S(STR_MenuCopyPath));
-        if (action->type == QUICK_ACTION_REVEAL) return wcs_dup(S(STR_MenuReveal));
-        return quick_action_label(action);
-    }
-    const CustomAction *custom = &action->custom;
-    if (!wcs_is_blank(custom->name)) return wcs_dup(custom->name);
-    wchar_t *label = custom_auto_name(custom), *title = NULL;
-    switch (custom->kind)
-    {
-        case CUSTOM_ACTION_FOLDER:
-            title = custom->folder_mode == TRANSFER_COPY ? str_copy_to_folder_title(label) : str_move_to_folder_title(label);
-            break;
-        case CUSTOM_ACTION_COMPRESS_IMAGE:
-        {
-            wchar_t *size = str_image_size_text(custom->image_size_kb);
-            title = str_compress_images_title(size);
-            free(size);
-            break;
-        }
-        case CUSTOM_ACTION_CONVERT_IMAGE:
-            title = str_convert_images_title(image_format_name(custom->image_format));
-            break;
-        default:
-            title = str_open_with_title(label);
-            break;
-    }
-    free(label);
-    return title;
-}
-
-wchar_t *quick_action_description(const QuickAction *action)
-{
-    if (!action->is_custom)
-    {
-        switch (action->type)
-        {
-            case QUICK_ACTION_COMPRESS_ZIP: return wcs_dup(S(STR_QuickActionDescriptionCompress));
-            case QUICK_ACTION_COPY_FULL_PATH: return wcs_dup(S(STR_QuickActionDescriptionCopyPath));
-            case QUICK_ACTION_MOVE_TO: return wcs_dup(S(STR_QuickActionDescriptionMoveTo));
-            case QUICK_ACTION_REVEAL: return wcs_dup(S(STR_QuickActionDescriptionReveal));
-            default: return wcs_dup(S(STR_QuickActionDescriptionProperties));
-        }
-    }
-    const CustomAction *custom = &action->custom;
-    const wchar_t *folder = custom->folder ? custom->folder : L"";
-    switch (custom->kind)
-    {
-        case CUSTOM_ACTION_FOLDER:
-            return custom->folder_mode == TRANSFER_COPY ? str_copy_to_folder_description(folder) : str_move_to_folder_description(folder);
-        case CUSTOM_ACTION_COMPRESS_IMAGE:
-        {
-            wchar_t *size = str_image_size_text(custom->image_size_kb);
-            wchar_t *description = str_compress_images_description(size);
-            free(size);
-            return description;
-        }
-        case CUSTOM_ACTION_CONVERT_IMAGE:
-            return str_convert_images_description(image_format_name(custom->image_format));
-        default:
-            return str_open_with_description(custom->program_path ? custom->program_path : L"");
-    }
-}
-
-wchar_t *quick_action_busy_text(const QuickAction *action)
-{
-    if (action->is_custom)
-    {
-        switch (action->custom.kind)
-        {
-            case CUSTOM_ACTION_FOLDER: return wcs_dup(S(action->custom.folder_mode == TRANSFER_COPY ? STR_BusyCopying : STR_BusyMoving));
-            case CUSTOM_ACTION_COMPRESS_IMAGE: return wcs_dup(S(STR_BusyCompressingImages));
-            case CUSTOM_ACTION_CONVERT_IMAGE: return wcs_dup(S(STR_BusyConvertingImages));
-            default: return wcs_dup(S(STR_BusyOpening));
-        }
-    }
-    switch (action->type)
-    {
-        case QUICK_ACTION_COMPRESS_ZIP: return wcs_dup(S(STR_BusyCompressing));
-        case QUICK_ACTION_COPY_FULL_PATH: return wcs_dup(S(STR_BusyCopyingPaths));
-        case QUICK_ACTION_MOVE_TO: return wcs_dup(S(STR_BusyMoving));
-        case QUICK_ACTION_REVEAL: return wcs_dup(S(STR_BusyOpeningFolder));
-        default: return wcs_dup(S(STR_BusyOpeningProperties));
-    }
-}
-
-wchar_t *quick_action_tooltip(const QuickAction *action)
-{
-    wchar_t *title = quick_action_title(action), *description = quick_action_description(action);
-    wchar_t *tooltip = str_quick_action_tooltip(title, description);
-    free(title);
-    free(description);
-    return tooltip;
-}
-
-bool quick_action_shows_progress(const QuickAction *action)
-{
-    if (action->is_custom) return action->custom.kind != CUSTOM_ACTION_OPEN_WITH;
-    return action->type == QUICK_ACTION_COMPRESS_ZIP || action->type == QUICK_ACTION_MOVE_TO;
-}
-
-bool quick_action_takes_text(const QuickAction *action)
-{
-    if (action->is_custom) return action->custom.kind == CUSTOM_ACTION_FOLDER || action->custom.kind == CUSTOM_ACTION_OPEN_WITH;
-    return action->type == QUICK_ACTION_COMPRESS_ZIP || action->type == QUICK_ACTION_MOVE_TO;
-}
-
-bool quick_action_asks_for_folder(const QuickAction *action)
-{
-    return !action->is_custom && action->type == QUICK_ACTION_MOVE_TO;
-}
-
-void quick_action_result_set(QuickActionResult *result, bool succeeded, wchar_t *message)
-{
-    result->succeeded = succeeded;
-    free(result->message);
-    result->message = message;
-}
-
-void quick_action_result_fail(QuickActionResult *result, StringId message)
-{
-    quick_action_result_set(result, false, wcs_dup(S(message)));
-}
-
-void quick_action_result_free(QuickActionResult *result)
-{
-    if (!result) return;
-    free(result->message);
-    strlist_clear(&result->outputs);
-    strlist_clear(&result->move_sources);
-    strlist_clear(&result->move_destinations);
-    strlist_clear(&result->replaced_sources);
-    strlist_clear(&result->replaced_outputs);
-    *result = (QuickActionResult){0};
-}
-
-wchar_t *quick_action_build_arguments(const wchar_t *template_text, const StrList *paths)
-{
-    WStr quoted = {0};
-    for (int index = 0; paths && index < paths->count; index++)
-    {
-        if (index > 0) wstr_append_char(&quoted, L' ');
-        wstr_append_char(&quoted, L'"');
-        wstr_append(&quoted, paths->items[index]);
-        wstr_append_char(&quoted, L'"');
-    }
-    const wchar_t *files = paths ? quoted.data : NULL;
-    const wchar_t *template = template_text ? template_text : L"";
-    const wchar_t *placeholder = wcsstr(template, L"{files}");
-    WStr text = {0};
-    if (placeholder)
-    {
-        wstr_append_n(&text, template, (size_t)(placeholder - template));
-        wstr_append(&text, files ? files : L"");
-        wstr_append(&text, placeholder + 7);
-    }
-    else
-    {
-        wstr_append(&text, template);
-        if (files && *files)
-        {
-            if (*template) wstr_append_char(&text, L' ');
-            wstr_append(&text, files);
-        }
-    }
-    wstr_free(&quoted);
-    return wstr_take(&text);
-}
-
-/// 用 GAppInfo 的方式启动程序：先试程序自己的名字（在 PATH 里找），再试完整路径。
-static bool launch_program(const wchar_t *program, const wchar_t *arguments, const StrList *paths)
-{
-    (void)paths;
     if (wcs_is_blank(program)) return false;
     char *program_utf8 = utf8_from_wide(program, NULL);
-    char *arguments_utf8 = utf8_from_wide(arguments ? arguments : L"", NULL);
     if (!program_utf8) return false;
+
+    GPtrArray *argv = g_ptr_array_new_with_free_func(g_free);
+    g_ptr_array_add(argv, g_strdup(program_utf8));
+
+    bool ok = true;
+    bool expanded_files = false;
     GError *error = NULL;
-    char *command_line = arguments_utf8 && *arguments_utf8 ? g_strdup_printf("\"%s\" %s", program_utf8, arguments_utf8)
-                                                            : g_strdup_printf("\"%s\"", program_utf8);
-    char **argv = NULL;
-    bool ok = g_shell_parse_argv(command_line, NULL, &argv, &error);
-    if (ok) ok = g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &error);
-    if (argv) g_strfreev(argv);
-    g_free(command_line);
+
+    if (!wcs_is_blank(arguments_template))
+    {
+        char *template_utf8 = utf8_from_wide(arguments_template, NULL);
+        char **tokens = NULL;
+        int token_count = 0;
+        if (!template_utf8 || !g_shell_parse_argv(template_utf8, &token_count, &tokens, &error))
+        {
+            ok = false;
+        }
+        else
+        {
+            for (int index = 0; index < token_count; index++)
+            {
+                const char *token = tokens[index];
+                if (!g_regex_match_simple("\\{files\\}", token, G_REGEX_CASELESS, 0))
+                {
+                    g_ptr_array_add(argv, g_strdup(token));
+                    continue;
+                }
+                // 单独的 {files} 展开成每个文件一个参数；--x={files} 这样的按每个文件各写一份。
+                add_paths(argv, paths, g_ascii_strcasecmp(token, "{files}") == 0 ? NULL : token);
+                expanded_files = true;
+            }
+            g_strfreev(tokens);
+        }
+        free(template_utf8);
+    }
+
+    if (ok && !expanded_files) add_paths(argv, paths, NULL);
+
+    g_ptr_array_add(argv, NULL);
+    if (ok)
+        ok = g_spawn_async(NULL, (char **)argv->pdata, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &error);
+    g_ptr_array_free(argv, TRUE);
     if (!ok && error)
     {
         log_error(L"启动程序失败：%ls", program);
         g_error_free(error);
     }
     free(program_utf8);
-    free(arguments_utf8);
     return ok;
 }
 
@@ -531,16 +240,91 @@ static void split_file_name(const wchar_t *name, wchar_t **stem, wchar_t **exten
     *extension = wcs_dup(dot);
 }
 
-/// 复制或移动一项到 destination；目标重名时换一个没占用的名字。成功时 *target 是新位置，由调用方 free。
+static bool copy_directory_contents(GFile *source, GFile *target, unsigned depth, GError **error)
+{
+    if (depth > 128)
+    {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, "Directory tree is too deep");
+        return false;
+    }
+    if (!g_file_make_directory(target, NULL, error)) return false;
+    GFileEnumerator *children = g_file_enumerate_children(source,
+        G_FILE_ATTRIBUTE_STANDARD_NAME "," G_FILE_ATTRIBUTE_STANDARD_TYPE,
+        G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, NULL, error);
+    if (!children) return false;
+
+    bool ok;
+    for (;;)
+    {
+        GFileInfo *info = NULL;
+        GFile *child = NULL;
+        ok = g_file_enumerator_iterate(children, &info, &child, NULL, error);
+        if (!ok || !info) break;
+        GFileType type = g_file_info_get_file_type(info);
+        if (type != G_FILE_TYPE_DIRECTORY && type != G_FILE_TYPE_REGULAR) continue;
+        GFile *destination = g_file_get_child(target, g_file_info_get_name(info));
+        ok = type == G_FILE_TYPE_DIRECTORY ? copy_directory_contents(child, destination, depth + 1, error)
+            : g_file_copy(child, destination, G_FILE_COPY_NOFOLLOW_SYMLINKS, NULL, NULL, NULL, error);
+        g_object_unref(destination);
+        if (!ok) break;
+    }
+    g_object_unref(children);
+    return ok;
+}
+
+static bool copy_directory_to(GFile *source, GFile *target, GError **error)
+{
+    char *source_path = g_file_get_path(source);
+    GFile *parent = g_file_get_parent(target);
+    char *parent_path = g_file_get_path(parent);
+    char *source_real = realpath(source_path, NULL);
+    char *parent_real = realpath(parent_path, NULL);
+    bool ok = false;
+    if (source_real && parent_real)
+    {
+        GFile *real_source = g_file_new_for_path(source_real);
+        GFile *real_parent = g_file_new_for_path(parent_real);
+        bool inside = g_file_equal(real_parent, real_source) || g_file_has_prefix(real_parent, real_source);
+        if (!inside)
+        {
+            char *temporary = g_build_filename(parent_real, ".dropshelf-copy-XXXXXX", NULL);
+            if (g_mkdtemp(temporary))
+            {
+                char *payload_path = g_build_filename(temporary, "payload", NULL);
+                GFile *payload = g_file_new_for_path(payload_path);
+                ok = copy_directory_contents(source, payload, 0, error) &&
+                    g_file_move(payload, target, G_FILE_COPY_NO_FALLBACK_FOR_MOVE, NULL, NULL, NULL, error);
+                g_object_unref(payload);
+                g_free(payload_path);
+                wchar_t *cleanup = wide_from_utf8(temporary, strlen(temporary));
+                if (cleanup && !directory_delete_tree(cleanup))
+                    log_error(L"清理复制临时目录失败");
+                free(cleanup);
+            }
+            g_free(temporary);
+        }
+        g_object_unref(real_source);
+        g_object_unref(real_parent);
+    }
+    free(source_real);
+    free(parent_real);
+    g_free(source_path);
+    g_free(parent_path);
+    g_object_unref(parent);
+    return ok;
+}
+
+// 复制或移动一项到 destination；目标重名时换一个没占用的名字。成功时 *target 是新位置，由调用方 free。
 static bool transfer_one(const wchar_t *source, const wchar_t *destination, bool move, wchar_t **target)
 {
     *target = NULL;
     const wchar_t *name = path_file_name(source);
     wchar_t *stem = NULL, *extension = NULL;
     // 文件夹名里的点不是扩展名，重名时整个名字后面再加 (2)。
-    if (path_is_directory(source))
+    bool is_directory = path_is_directory(source);
+    if (is_directory)
     {
-        stem = wcs_dup(name);
+        stem = path_folder_name(source);
         extension = wcs_dup(L"");
     }
     else split_file_name(name, &stem, &extension);
@@ -557,8 +341,9 @@ static bool transfer_one(const wchar_t *source, const wchar_t *destination, bool
         GFile *to = g_file_new_for_path(candidate_utf8);
         GError *error = NULL;
         // Linux 上跨文件系统的移动由 GIO 自己退回“复制再删除”，和 Windows 版行为一致。
-        ok = move ? g_file_move(from, to, 0, NULL, NULL, NULL, &error)
-                  : g_file_copy(from, to, 0, NULL, NULL, NULL, &error);
+        if (move) ok = g_file_move(from, to, 0, NULL, NULL, NULL, &error);
+        else if (is_directory) ok = copy_directory_to(from, to, &error);
+        else ok = g_file_copy(from, to, 0, NULL, NULL, NULL, &error);
         if (!ok)
         {
             log_error(L"复制或移动失败：%ls", source);
@@ -653,7 +438,7 @@ typedef struct WorkJob
     bool compress;
 } WorkJob;
 
-/// 压缩和移动/复制可能很慢，放到后台线程；做完回到界面线程收尾。
+// 压缩和移动/复制可能很慢，放到后台线程；做完回到界面线程收尾。
 static void work_run(void *data)
 {
     WorkJob *job = data;
@@ -696,7 +481,7 @@ typedef struct ImageJob
     wchar_t *output_directory;
 } ImageJob;
 
-/// 压缩或转换图片：在单线程的图片队列里做，做完回到界面线程。
+// 压缩或转换图片：在单线程的图片队列里做，做完回到界面线程。
 static void image_work(void *data)
 {
     ImageJob *job = data;
@@ -729,14 +514,15 @@ static void image_work(void *data)
     }
     if (done == 0)
     {
-        if (failed > 0) quick_action_result_fail(result, compress ? STR_ImageCompressFailed : STR_ImageConvertFailed);
+        if (failed > 0)
+            quick_action_result_fail(result, compress ? STR_ImageCompressFailed : STR_ImageConvertFailed);
         else if (compress)
         {
             wchar_t *size = str_image_size_text(custom->image_size_kb);
             quick_action_result_set(result, true, str_images_already_small(size));
             free(size);
         }
-        else quick_action_result_set(result, true, str_images_already_format(image_format_name(custom->image_format)));
+        else quick_action_result_set(result, true, str_images_already_format(quick_action_image_format_name(custom->image_format)));
         return;
     }
     WStr message = {0};
@@ -757,7 +543,7 @@ static void image_work(void *data)
     }
     else
     {
-        const wchar_t *format = image_format_name(custom->image_format);
+        const wchar_t *format = quick_action_image_format_name(custom->image_format);
         part = str_images_converted(done, format);
         wstr_append(&message, part);
         free(part);
@@ -785,7 +571,7 @@ static void image_done(void *data)
     free(job);
 }
 
-/// 开始图片操作；临时附件要放到下载文件夹，拿不到时直接报告失败。
+// 开始图片操作；临时附件要放到下载文件夹，拿不到时直接报告失败。
 static void start_image_job(ExecuteFast *job)
 {
     ImageJob *image = xcalloc(1, sizeof(ImageJob));
@@ -810,7 +596,7 @@ static void start_image_job(ExecuteFast *job)
     task_run_long_imaging(image_work, image_done, image);
 }
 
-/// 快操作（复制路径、在文件管理器中显示、用程序打开）：做完立刻回调。
+// 快操作（复制路径、在文件管理器中显示、用程序打开）：做完立刻回调。
 static void execute_fast(ExecuteFast *job)
 {
     QuickActionRequest *request = &job->request;
@@ -845,7 +631,8 @@ static void execute_fast(ExecuteFast *job)
             wstr_append(&text, paths->items[index]);
         }
         int count = paths->count;
-        if (count == 0) quick_action_result_fail(&result, request->has_temporary_files ? STR_AttachmentSaveFailed : STR_NoFilesToProcess);
+        if (count == 0)
+            quick_action_result_fail(&result, request->has_temporary_files ? STR_AttachmentSaveFailed : STR_NoFilesToProcess);
         else if (clipboard_set_text(text.data ? text.data : L""))
             quick_action_result_set(&result, true, count > 1 ? str_copied_paths(count) : wcs_dup(S(STR_CopiedPath)));
         else quick_action_result_fail(&result, STR_ClipboardBusyOtherApp);
@@ -855,7 +642,8 @@ static void execute_fast(ExecuteFast *job)
     else if (!request->action.is_custom && request->action.type == QUICK_ACTION_COMPRESS_ZIP)
     {
         wchar_t *directory = request->has_temporary_files ? persistent_output_directory() : NULL;
-        if (request->has_temporary_files && !directory) quick_action_result_fail(&result, STR_OutputFolderUnavailable);
+        if (request->has_temporary_files && !directory)
+            quick_action_result_fail(&result, STR_OutputFolderUnavailable);
         else
         {
             start_work(job, directory, false, true);
@@ -900,7 +688,8 @@ static void execute_fast(ExecuteFast *job)
     }
     else if (!request->action.is_custom && request->action.type == QUICK_ACTION_REVEAL)
     {
-        if (shell_open_folder_and_select(&request->paths)) quick_action_result_set(&result, true, wcs_dup(S(STR_ShownInExplorer)));
+        if (shell_open_folder_and_select(&request->paths))
+            quick_action_result_set(&result, true, wcs_dup(S(STR_ShownInExplorer)));
         else quick_action_result_fail(&result, STR_CannotOpenFolder);
     }
     else if (request->action.is_custom && (request->action.custom.kind == CUSTOM_ACTION_COMPRESS_IMAGE ||
@@ -911,9 +700,7 @@ static void execute_fast(ExecuteFast *job)
     }
     else if (request->action.is_custom && request->action.custom.kind == CUSTOM_ACTION_OPEN_WITH)
     {
-        wchar_t *arguments = quick_action_build_arguments(request->action.custom.arguments, &request->paths);
-        bool started = launch_program(request->action.custom.program_path, arguments, &request->paths);
-        free(arguments);
+        bool started = launch_program(request->action.custom.program_path, request->action.custom.arguments, &request->paths);
         if (started)
         {
             wchar_t *name = program_display_name(request->action.custom.program_path);
@@ -925,7 +712,7 @@ static void execute_fast(ExecuteFast *job)
     }
     else
     {
-        quick_action_result_set(&result, false, wcs_dup(L"这个快速操作已不再支持"));
+        quick_action_result_set(&result, false, wcs_dup(S(STR_ActionUnsupported)));
     }
     finish_request(request, &result, job->done, job->context);
     free(job);
@@ -942,7 +729,8 @@ void quick_action_execute(QuickActionRequest *request, QuickActionDone done, voi
     // 和 Windows 版一样，先把不存在（已移动、已删除）的项目去掉。
     StrList available = {0};
     for (int index = 0; index < job->request.paths.count; index++)
-        if (path_is_available(job->request.paths.items[index])) strlist_add(&available, job->request.paths.items[index]);
+        if (path_is_available(job->request.paths.items[index]))
+            strlist_add(&available, job->request.paths.items[index]);
     strlist_clear(&job->request.paths);
     job->request.paths = available;
     if (available.count == 0)
@@ -1000,47 +788,13 @@ bool shell_open_folder_and_select(const StrList *paths)
     return opened;
 }
 
-typedef struct FolderPicker
-{
-    GMainLoop *loop;
-    GFile *folder;
-} FolderPicker;
-
-static void folder_picked(GtkNativeDialog *dialog, int response, gpointer data)
-{
-    FolderPicker *picker = data;
-    if (response == GTK_RESPONSE_ACCEPT)
-    {
-        GFile *folder = gtk_file_chooser_get_file(GTK_FILE_CHOOSER(dialog));
-        if (folder) picker->folder = folder;
-    }
-    g_main_loop_quit(picker->loop);
-}
-
-/// 选一个文件夹：用 GTK 的文件对话框（在 Wayland 上由桌面环境提供）。返回值由调用方 free。
+// 选一个文件夹：用 GTK 的文件对话框（在 Wayland 上由桌面环境提供）。返回值由调用方 free。
 wchar_t *pick_folder(HWND owner, const wchar_t *title)
 {
-    (void)owner;
-    char *title_utf8 = title && *title ? utf8_from_wide(title, NULL) : NULL;
-    GtkFileChooserNative *dialog = gtk_file_chooser_native_new(title_utf8 ? title_utf8 : "选择文件夹", NULL,
-        GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER, "选择", "取消");
-    free(title_utf8);
-    FolderPicker picker = { .loop = g_main_loop_new(NULL, FALSE) };
-    g_signal_connect(dialog, "response", G_CALLBACK(folder_picked), &picker);
-    gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
-    g_main_loop_run(picker.loop);
-    g_main_loop_unref(picker.loop);
-    g_object_unref(dialog);
-    if (!picker.folder) return NULL;
-    char *path = g_file_get_path(picker.folder);
-    g_object_unref(picker.folder);
-    if (!path) return NULL;
-    wchar_t *wide = wide_from_utf8(path, strlen(path));
-    g_free(path);
-    return wide;
+    return file_dialog_folder(owner, title && *title ? title : NULL, NULL);
 }
 
-// ───────────── 拖入时的系统反馈 ─────────────
+/* 拖入时的系统反馈 */
 
 // Wayland 的 GdkDrop 自己显示拖动图像，没有对应的“让来源程序继续画”的接口。
 DropTargetHelper *drop_helper_create(void)

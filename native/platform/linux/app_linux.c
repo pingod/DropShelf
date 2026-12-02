@@ -1,5 +1,4 @@
 // app.h 在 Linux 上的最小实现：设置的生命周期和置物架需要的几个操作。
-// 主窗口、托盘、快捷键等以后再接；现在启动命令直接操作置物架。
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -18,6 +17,7 @@
 #include "main_window.h"
 #include "onboarding_window.h"
 #include "probe.h"
+#include "strings.h"
 #include "quick_action.h"
 #include "shelf_history.h"
 #include "shelf_peek.h"
@@ -110,7 +110,7 @@ void app_watch_folder(const wchar_t *folder)
     app_settings();
     for (int index = 0; index < current_settings.watched_folders.count; index++)
     {
-        if (wcs_equal_ignore_case(current_settings.watched_folders.items[index], folder)) return;
+        if (path_equal(current_settings.watched_folders.items[index], folder)) return;
     }
     StrList updated = {0};
     for (int index = 0; index < current_settings.watched_folders.count; index++)
@@ -138,7 +138,7 @@ void app_unwatch_folder(const wchar_t *folder)
     StrList kept = {0};
     for (int index = 0; index < copy.watched_folders.count; index++)
     {
-        if (wcs_equal_ignore_case(copy.watched_folders.items[index], folder)) continue;
+        if (path_equal(copy.watched_folders.items[index], folder)) continue;
         strlist_add(&kept, copy.watched_folders.items[index]);
     }
     strlist_clear(&copy.watched_folders);
@@ -151,7 +151,7 @@ void app_unwatch_folder(const wchar_t *folder)
 
 bool app_choose_watch_folder(HWND owner)
 {
-    wchar_t *folder = pick_folder(owner, L"选择要观察的文件夹");
+    wchar_t *folder = pick_folder(owner, S(STR_ChooseWatchFolder));
     if (!folder) return false;
     app_watch_folder(folder);
     free(folder);
@@ -250,19 +250,19 @@ void app_handle_arguments(const StrList *arguments)
     if (arguments && arguments->count > 0) shelf_window_add_paths(shelf, arguments);
 }
 
-// ───────────── 手势、前台与探针 ─────────────
+/* 手势、前台与探针 */
 // 和 Windows 版一样：识别到晃动或边缘停留先放一个探针窗口，系统拖放落到它上面才弹出置物架，
 // 全屏的游戏、演示和屏蔽的应用在前台时一律不弹。
 
 #define MESSAGE_GESTURE (WM_APP + 5)
 
-/// 托盘菜单里“新建置物架”右边显示的快捷键。
+// 托盘菜单里“新建置物架”右边显示的快捷键。
 static wchar_t *tray_hotkey_text(void)
 {
     return hotkey_to_text(settings_hotkey(app_settings()));
 }
 
-/// 按下全局快捷键：和 Windows 版一样，前台是屏蔽的应用时不弹。
+// 按下全局快捷键：和 Windows 版一样，前台是屏蔽的应用时不弹。
 static void on_hotkey_pressed(void)
 {
     if (foreground_watcher_check()) return;
@@ -276,7 +276,7 @@ static bool gestures_blocked_at(POINT point)
         log_info(L"识别到手势 (%ld, %ld)，但前台或光标下是屏蔽的应用，不弹出置物架", point.x, point.y);
         return true;
     }
-    if (!app_settings()->respond_when_fullscreen && foreground_is_fullscreen())
+    if (app_settings()->pause_in_fullscreen && foreground_is_fullscreen())
     {
         log_info(L"识别到手势 (%ld, %ld)，但前台全屏，不弹出置物架", point.x, point.y);
         return true;
@@ -284,7 +284,7 @@ static bool gestures_blocked_at(POINT point)
     return false;
 }
 
-/// 观察的文件夹里出现新文件：屏幕边缘探出一角。
+// 观察的文件夹里出现新文件：屏幕边缘探出一角。
 static void on_watched_files(const StrList *paths)
 {
     shelf_peek_add(paths);
@@ -297,7 +297,7 @@ static void on_probe_detected(void)
     shelves_open_at(cursor, true, false, pending_edge);
 }
 
-/// X11（XWayland）应用的拖动落不到 Wayland 探针上，由 X11 拖放桥确认（见 xdnd_linux.c）。
+// X11（XWayland）应用的拖动落不到 Wayland 探针上，由 X11 拖放桥确认（见 xdnd_linux.c）。
 static void on_x11_drag_detected(void)
 {
     on_probe_detected();
@@ -345,9 +345,8 @@ static bool gestures_paused;
 
 static void pause_if_blocked(void)
 {
-    // 全屏或屏蔽的应用在前台时，手势和快捷键都让给前台；设置里可以允许全屏时也响应。
-    bool blocked = foreground_watcher_is_blocked();
-    if (!blocked && !app_settings()->respond_when_fullscreen) blocked = foreground_is_fullscreen();
+    // 全屏（设置里开着“全屏时暂停”时）或屏蔽的应用在前台时，手势和快捷键都让给前台。
+    bool blocked = foreground_watcher_is_blocked() || (app_settings()->pause_in_fullscreen && foreground_is_fullscreen());
     gesture_service_set_paused(blocked);
     hotkey_service_set_paused(blocked);
     if (blocked == gestures_paused) return;

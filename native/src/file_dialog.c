@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/// 把 "名称|模式|名称|模式" 拆成对话框要的一组筛选项。filter 的副本放在 storage 里，用完 free。
+// 把 "名称|模式|名称|模式" 拆成对话框要的一组筛选项。filter 的副本放在 storage 里，用完 free。
 static int parse_filter(const wchar_t *filter, COMDLG_FILTERSPEC *specs, int capacity, wchar_t **storage)
 {
     *storage = NULL;
@@ -46,7 +46,8 @@ static wchar_t *show(IFileDialog *dialog, HWND owner)
         if (SUCCEEDED(IFileDialog_GetResult(dialog, &item)) && item)
         {
             PWSTR path = NULL;
-            if (SUCCEEDED(IShellItem_GetDisplayName(item, SIGDN_FILESYSPATH, &path)) && path) result = wcs_dup(path);
+            if (SUCCEEDED(IShellItem_GetDisplayName(item, SIGDN_FILESYSPATH, &path)) && path)
+                result = wcs_dup(path);
             CoTaskMemFree(path);
             IShellItem_Release(item);
         }
@@ -57,11 +58,12 @@ static wchar_t *show(IFileDialog *dialog, HWND owner)
 static wchar_t *open_dialog(HWND owner, const wchar_t *title, const wchar_t *filter, const wchar_t *initial_directory, bool folders)
 {
     IFileDialog *dialog = NULL;
-    if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileDialog, (void **)&dialog))) return NULL;
+    if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileDialog, (void **)&dialog)))
+        return NULL;
     FILEOPENDIALOGOPTIONS options = 0;
     IFileDialog_GetOptions(dialog, &options);
     options |= FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR;
-    // 选到快捷方式时取它指向的程序（和 WPF 的 DereferenceLinks 一样）。
+    // 选中快捷方式时解析其目标路径。
     options = folders ? options | FOS_PICKFOLDERS : options | FOS_FILEMUSTEXIST;
     IFileDialog_SetOptions(dialog, options);
     if (title) IFileDialog_SetTitle(dialog, title);
@@ -90,7 +92,8 @@ wchar_t *file_dialog_save(HWND owner, const wchar_t *title, const wchar_t *filte
     const wchar_t *default_extension)
 {
     IFileDialog *dialog = NULL;
-    if (FAILED(CoCreateInstance(&CLSID_FileSaveDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileDialog, (void **)&dialog))) return NULL;
+    if (FAILED(CoCreateInstance(&CLSID_FileSaveDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileDialog, (void **)&dialog)))
+        return NULL;
     FILEOPENDIALOGOPTIONS options = 0;
     IFileDialog_GetOptions(dialog, &options);
     IFileDialog_SetOptions(dialog, options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT | FOS_NOCHANGEDIR);

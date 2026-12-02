@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-// ───────────── 控件上的文字 ─────────────
+/* 控件上的文字 */
 
 static StoredText text_store(UiText text)
 {
@@ -18,7 +18,7 @@ static void text_free(StoredText *text)
     text->literal = NULL;
 }
 
-/// 现在该显示的文字：文字表里的按当前语言现取。
+// 现在该显示的文字：文字表里的按当前语言现取。
 static const wchar_t *text_get(const StoredText *text)
 {
     return text->string >= 0 ? S((StringId)text->string) : text->literal;
@@ -39,7 +39,7 @@ const wchar_t *ui_text_get(const StoredText *text)
     return text_get(text);
 }
 
-// ───────────── 元素的公共部分 ─────────────
+/* 元素的公共部分 */
 
 UiElement *ui_element_new(const UiElementType *type, size_t size)
 {
@@ -100,7 +100,8 @@ void ui_element_to_local(const UiElement *element, float *x, float *y)
     for (int index = depth - 1; index >= 0; index--)
     {
         GfxMatrix inverse;
-        if (chain[index]->transformed && gfx_matrix_invert(chain[index]->transform, &inverse)) gfx_matrix_apply(inverse, x, y);
+        if (chain[index]->transformed && gfx_matrix_invert(chain[index]->transform, &inverse))
+            gfx_matrix_apply(inverse, x, y);
     }
 }
 
@@ -209,7 +210,8 @@ void ui_paint(UiElement *element, double time)
     if (element->clip)
     {
         GfxRect clip = clip_bounds(element);
-        if (element->clip_radius > 0) gfx_push_layer(clip, element->clip_radius, merged ? element->opacity : 1);
+        if (element->clip_radius > 0)
+            gfx_push_layer(clip, element->clip_radius, merged ? element->opacity : 1);
         else gfx_push_clip(clip);
     }
     if (!element->type->paints_children)
@@ -261,7 +263,7 @@ UiElement *ui_hit_test_any(UiElement *element, float x, float y)
     return hit_test(element, x, y, true);
 }
 
-/// 元素连同外边距占多大。
+// 元素连同外边距占多大。
 static float outer_width(const UiElement *element)
 {
     return element->hidden ? 0 : element->desired.width + element->margin_left + element->margin_right;
@@ -272,7 +274,7 @@ static float outer_height(const UiElement *element)
     return element->hidden ? 0 : element->desired.height + element->margin_top + element->margin_bottom;
 }
 
-// ───────────── 容器 ─────────────
+/* 容器 */
 
 typedef struct UiStack
 {
@@ -351,7 +353,8 @@ static void stack_arrange(UiElement *element)
         element->bounds.left + stack->padding_left, element->bounds.top + stack->padding_top,
         element->bounds.right - stack->padding_right, element->bounds.bottom - stack->padding_bottom
     };
-    float inner_width = maximum(inner.right - inner.left, 0), inner_height = maximum(inner.bottom - inner.top, 0);
+    float inner_width = maximum(inner.right - inner.left, 0);
+    float inner_height = maximum(inner.bottom - inner.top, 0);
     int count = visible_children(element);
     float gaps = count > 1 ? stack->spacing * (count - 1) : 0;
 
@@ -386,7 +389,8 @@ static void stack_arrange(UiElement *element)
                                               : inner_width - child->margin_left - child->margin_right;
         float cross_size = stack->horizontal ? child->desired.height : child->desired.width;
         float cross_start = stack->horizontal ? inner.top + child->margin_top : inner.left + child->margin_left;
-        if (child->cross == UI_CROSS_STRETCH || cross_size > cross_space) cross_size = maximum(cross_space, 0);
+        if (child->cross == UI_CROSS_STRETCH || cross_size > cross_space)
+            cross_size = maximum(cross_space, 0);
         else if (child->cross == UI_CROSS_CENTER) cross_start += (cross_space - cross_size) / 2;
         else if (child->cross == UI_CROSS_END) cross_start += cross_space - cross_size;
 
@@ -452,7 +456,7 @@ UiElement *ui_spacer(void)
     return spacer;
 }
 
-// ───────────── 文字 ─────────────
+/* 文字 */
 
 typedef struct UiLabel
 {
@@ -537,7 +541,7 @@ const wchar_t *ui_label_text(UiElement *element)
     return text_get(&((UiLabel *)element)->text);
 }
 
-// ───────────── 按钮 ─────────────
+/* 按钮 */
 
 typedef struct UiButton
 {
@@ -577,7 +581,8 @@ static GfxSize button_measure(UiElement *element, float available)
     (void)available;
     UiButton *button = (UiButton *)element;
     if (button->kind == UI_BUTTON_ICON) return (GfxSize){ 32, 32 };
-    if (button->kind == UI_BUTTON_CAPTION || button->kind == UI_BUTTON_CAPTION_CLOSE) return (GfxSize){ 46, 32 };
+    if (button->kind == UI_BUTTON_CAPTION || button->kind == UI_BUTTON_CAPTION_CLOSE)
+        return (GfxSize){ 46, 32 };
     GfxTextStyle style = button_text_style(button);
     GfxSize text = gfx_text_measure(text_get(&button->text), &style, 0);
     float glyph = button->glyph ? button->glyph_size + 8 : 0;
@@ -590,8 +595,11 @@ static void button_paint(UiElement *element, double time)
 {
     (void)time;
     UiButton *button = (UiButton *)element;
-    Color fill = COLOR_TRANSPARENT, border = COLOR_TRANSPARENT, text = theme_color(THEME_TEXT_PRIMARY);
-    bool hovered = element->hovered && !element->disabled, pressed = element->pressed && element->hovered;
+    Color fill = COLOR_TRANSPARENT;
+    Color border = COLOR_TRANSPARENT;
+    Color text = theme_color(THEME_TEXT_PRIMARY);
+    bool hovered = element->hovered && !element->disabled;
+    bool pressed = element->pressed && element->hovered;
     float radius = theme_is_cards() ? 6.0f : 4.0f;
     switch (button->kind)
     {
@@ -625,7 +633,8 @@ static void button_paint(UiElement *element, double time)
             }
             break;
     }
-    if (button->color != THEME_COLOR_COUNT && !element->disabled && !pressed) text = theme_color(button->color);
+    if (button->color != THEME_COLOR_COUNT && !element->disabled && !pressed)
+        text = theme_color(button->color);
     if (element->disabled) text = theme_color(THEME_TEXT_DISABLED);
     gfx_fill_rounded(element->bounds, radius, fill);
     gfx_stroke_rounded(element->bounds, radius, border, 1);
@@ -723,7 +732,7 @@ const wchar_t *ui_button_text(UiElement *element)
     return text_get(&((UiButton *)element)->text);
 }
 
-// ───────────── 开关 ─────────────
+/* 开关 */
 // 左边是“开/关”的文字，右边是 40×20 的滑轨；圆钮切换时滑过去（0.16 秒）。
 
 #define TOGGLE_TRACK_WIDTH 40.0f
@@ -821,7 +830,7 @@ void ui_toggle_set_checked(UiElement *element, bool checked)
     ui_window_repaint(element->window);
 }
 
-// ───────────── 分段选择 ─────────────
+/* 分段选择 */
 // 选中块垫在选项下面：切换时从原来的选项滑到新的选项，宽度跟着变，两个选项的文字颜色同时过渡（0.22 秒）。
 
 #define SEGMENT_PADDING_X 14.0f
@@ -995,7 +1004,7 @@ int ui_segmented_selected(UiElement *element)
     return ((UiSegmented *)element)->selected;
 }
 
-// ───────────── 设置卡片 ─────────────
+/* 设置卡片 */
 
 UiElement *ui_settings_card(const wchar_t *glyph, UiText header, UiText description, UiElement *control, UiElement **description_label)
 {

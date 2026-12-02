@@ -64,7 +64,7 @@ DESTDIR="$stage" cmake --install "$build" --prefix /usr >/dev/null
 desktop="io.github.wangmingkun148.DropShelf.desktop"
 icon="io.github.wangmingkun148.DropShelf.png"
 
-# ── deb / rpm / pacman（nfpm） ──
+# deb / rpm / pacman（nfpm）
 cat > "$tmp/nfpm.yaml" <<EOF
 name: dropshelf
 arch: $package_arch
@@ -75,8 +75,8 @@ section: utils
 priority: optional
 maintainer: DropShelf Project <noreply@github.com>
 description: |
-  A temporary file shelf for Wayland desktops.
-  Shake the mouse while dragging and a shelf pops up.
+  Temporary shelf for files, text, and links on Wayland desktops.
+  Shake the mouse while dragging to pop up a shelf.
 vendor: DropShelf
 homepage: https://github.com/wangmingkun148/DropShelf
 license: MIT
@@ -92,6 +92,7 @@ overrides:
       - libarchive-tools
       - libcurl4 | libcurl4t64
       - fontconfig
+      - libxcb1
   rpm:
     depends:
       - gtk4
@@ -100,6 +101,7 @@ overrides:
       - bsdtar
       - libcurl
       - fontconfig
+      - libxcb
   archlinux:
     depends:
       - gtk4
@@ -108,19 +110,19 @@ overrides:
       - libarchive
       - curl
       - fontconfig
+      - libxcb
 EOF
 for format in deb rpm archlinux; do
     wants_format "$format" || continue
     "$tools/nfpm" package --config "$tmp/nfpm.yaml" --packager "$format" --target "$out"
 done
 
-# 只要 deb/rpm/pacman 时这里就完了；AppImage 在下面单独做。
 if ! wants_format appimage; then
     ls -lh "$out"
     exit 0
 fi
 
-# ── AppImage ──
+# AppImage
 appdir="$tmp/AppDir"
 mkdir -p "$appdir"
 cp -a "$stage/usr" "$appdir/usr"

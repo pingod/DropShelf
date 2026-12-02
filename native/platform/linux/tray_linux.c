@@ -6,7 +6,9 @@
 #endif
 
 #include "tray.h"
+#include "lang.h"
 #include "log.h"
+#include "strings.h"
 
 #include <gio/gio.h>
 #include <glib.h>
@@ -124,7 +126,7 @@ static bool created;
 static unsigned menu_revision = 1;
 static wchar_t *hotkey_text_cache;   // 托盘标签里显示的快捷键
 
-/// 把宽字符串转成 UTF-8；没有时返回空串。
+// 把宽字符串转成 UTF-8；没有时返回空串。
 static char *narrow(const wchar_t *text)
 {
     if (!text) return g_strdup("");
@@ -134,25 +136,27 @@ static char *narrow(const wchar_t *text)
 
 static char *show_label(void)
 {
-    return g_strdup("显示 DropShelf");
+    return narrow(S(STR_OpenSettings));
 }
 
 static char *new_shelf_label(void)
 {
     wchar_t *hotkey = actions.hotkey_text ? actions.hotkey_text() : NULL;
+    char *base = narrow(S(STR_NewShelf));
     char *result;
     if (hotkey && *hotkey)
     {
         char *text = narrow(hotkey);
-        result = g_strdup_printf("新建置物架（%s）", text);
+        result = g_strdup_printf(language_is_chinese() ? "%s（%s）" : "%s (%s)", base, text);
         g_free(text);
     }
-    else result = g_strdup("新建置物架");
+    else result = g_strdup(base);
+    g_free(base);
     free(hotkey);
     return result;
 }
 
-/// 找一个能用的托盘图标文件：装好的图标主题目录，或者开发目录里的原始 PNG。
+// 找一个能用的托盘图标文件：装好的图标主题目录，或者开发目录里的原始 PNG。
 static char *icon_path(void)
 {
     const char *name = "io.github.wangmingkun148.DropShelf.png";
@@ -196,9 +200,9 @@ static char *icon_path(void)
     return found;
 }
 
-/// IconPixmap 属性的值：32 位的 ARGB 像素，按尺寸从大到小给几个。
-/// 状态栏（quickshell 等）只在 IconName 为空时才看 IconPixmap，而 AppImage 里的图标
-/// 不在系统图标主题里，所以 IconName 留空，全靠这里。
+// IconPixmap 属性的值：32 位的 ARGB 像素，按尺寸从大到小给几个。
+// 状态栏（quickshell 等）只在 IconName 为空时才看 IconPixmap，而 AppImage 里的图标
+// 不在系统图标主题里，所以 IconName 留空，全靠这里。
 static GVariant *icon_pixmap(void)
 {
     GVariantBuilder builder;
@@ -250,7 +254,7 @@ static GVariant *icon_pixmap(void)
     return g_variant_builder_end(&builder);
 }
 
-// ───────────── 菜单 ─────────────
+/* 菜单 */
 
 static bool menu_item_exists(int id)
 {
@@ -270,12 +274,12 @@ static char *menu_label(int id)
         case MENU_SHOW: return show_label();
         case MENU_NEW_SHELF: return new_shelf_label();
         case MENU_SEPARATOR: return NULL;
-        case MENU_QUIT: return g_strdup("退出");
+        case MENU_QUIT: return narrow(S(STR_Quit));
         default: return NULL;
     }
 }
 
-/// 一个菜单项的属性字典；请求了部分属性时只给这些。
+// 一个菜单项的属性字典；请求了部分属性时只给这些。
 static GVariant *menu_properties(int id, const char *const *requested, int requested_count)
 {
     GVariantBuilder builder;
@@ -325,7 +329,7 @@ static GVariant *menu_layout_item(int id, const char *const *requested, int requ
         g_variant_builder_end(&children));
 }
 
-/// 菜单里的一项被点了。
+// 菜单里的一项被点了。
 static void menu_event(int id)
 {
     switch (id)
@@ -479,7 +483,7 @@ static GVariant *on_menu_property(GDBusConnection *bus, const char *sender, cons
     return NULL;
 }
 
-// ───────────── 托盘图标 ─────────────
+/* 托盘图标 */
 
 static void activate_tray(void)
 {
@@ -545,9 +549,9 @@ static void tray_register(void)
     log_info(L"托盘图标已放上通知区域");
 }
 
-// ───────────── 通知 ─────────────
+/* 通知 */
 
-/// 发一条桌面通知；没有通知服务时安静地放弃。
+// 发一条桌面通知；没有通知服务时安静地放弃。
 static void send_notification(const wchar_t *title, const wchar_t *body)
 {
     GDBusConnection *bus = connection ? connection : g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
@@ -568,7 +572,7 @@ static void send_notification(const wchar_t *title, const wchar_t *body)
     g_free(wide_body);
 }
 
-// ───────────── 对外的接口 ─────────────
+/* 对外的接口 */
 
 void tray_create(HWND window, const TrayActions *tray_actions)
 {
@@ -636,7 +640,7 @@ void tray_refresh_text(void)
 
 void tray_show_still_running_hint(void)
 {
-    send_notification(L"DropShelf 还在运行", L"可以从通知区域的图标重新打开主窗口。");
+    send_notification(S(STR_StillRunningTitle), S(STR_StillRunningBody));
 }
 
 void tray_show_notice(const wchar_t *title, const wchar_t *body)

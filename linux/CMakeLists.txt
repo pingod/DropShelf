@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
 
 # 版本号以 native/CMakeLists.txt 为准（CLAUDE.md 的规则）。
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../native/CMakeLists.txt" DROPSHELF_NATIVE_CMAKE)
+set(DROPSHELF_VERSION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/../native/CMakeLists.txt")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${DROPSHELF_VERSION_FILE}")
+file(READ "${DROPSHELF_VERSION_FILE}" DROPSHELF_NATIVE_CMAKE)
 string(REGEX MATCH "project\\(DropShelf VERSION ([0-9]+\\.[0-9]+\\.[0-9]+)" DROPSHELF_VERSION_MATCH "${DROPSHELF_NATIVE_CMAKE}")
 set(DROPSHELF_VERSION "${CMAKE_MATCH_1}")
 if(NOT DROPSHELF_VERSION)
@@ -29,6 +31,8 @@ set(DROPSHELF_LINUX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../native/platform/linux")
 # 平台无关的业务模型、界面元素树，加上各自的 Linux 后端。
 # 共享的 native/src 编译进 dropshelf_core，系统服务由 native/platform/linux 提供。
 add_library(dropshelf_core STATIC
+    "${DROPSHELF_SOURCE_DIR}/base_common.c"
+    "${DROPSHELF_SOURCE_DIR}/quick_action_common.c"
     "${DROPSHELF_SOURCE_DIR}/json.c"
     "${DROPSHELF_SOURCE_DIR}/gesture.c"
     "${DROPSHELF_SOURCE_DIR}/image_quality.c"
@@ -51,6 +55,7 @@ add_library(dropshelf_core STATIC
     "${DROPSHELF_SOURCE_DIR}/look_switch.c"
     "${DROPSHELF_SOURCE_DIR}/history_menu.c"
     "${DROPSHELF_SOURCE_DIR}/file_identity.c"
+    "${DROPSHELF_SOURCE_DIR}/archive_paths.c"
     "${DROPSHELF_SOURCE_DIR}/attachment_cache.c"
     "${DROPSHELF_SOURCE_DIR}/shelf_peek.c"
     "${DROPSHELF_SOURCE_DIR}/shelf_merge.c"
@@ -85,6 +90,7 @@ add_library(dropshelf_core STATIC
     "${DROPSHELF_LINUX_DIR}/foreground_linux.c"
     "${DROPSHELF_LINUX_DIR}/probe_linux.c"
     "${DROPSHELF_LINUX_DIR}/xdnd_linux.c"
+    "${DROPSHELF_LINUX_DIR}/xdnd_source_linux.c"
     "${DROPSHELF_LINUX_DIR}/hotkey_linux.c"
     "${DROPSHELF_LINUX_DIR}/tray_linux.c"
     "${DROPSHELF_LINUX_DIR}/folder_watch_linux.c"
@@ -93,6 +99,7 @@ add_library(dropshelf_core STATIC
     "${DROPSHELF_LINUX_DIR}/shortcut_icons_linux.c"
     "${DROPSHELF_LINUX_DIR}/gfx_gtk.c"
     "${DROPSHELF_LINUX_DIR}/ui_window_gtk.c"
+    "${DROPSHELF_LINUX_DIR}/ui_window_gtk_dnd.c"
 )
 
 # 编译选项单独放在一个接口库里：下面两种风格的源文件也用同样的选项。
@@ -111,8 +118,12 @@ target_link_libraries(dropshelf_core PUBLIC dropshelf_flags)
 # 对外的函数分别加上 simple_、cards_ 前缀（见 look_variant.h），由 look_dispatch.c 按当前的风格调用其中一份。
 set(LOOK_SOURCES
     "${DROPSHELF_SOURCE_DIR}/shelf_window.c"
+    "${DROPSHELF_SOURCE_DIR}/shelf_paint.c"
     "${DROPSHELF_SOURCE_DIR}/shelf_input.c"
-    "${DROPSHELF_SOURCE_DIR}/main_pages.c")
+    "${DROPSHELF_SOURCE_DIR}/shelf_drop.c"
+    "${DROPSHELF_SOURCE_DIR}/shelf_motion_common.c"
+    "${DROPSHELF_SOURCE_DIR}/main_pages.c"
+    "${DROPSHELF_SOURCE_DIR}/main_overview.c")
 add_library(look_simple OBJECT ${LOOK_SOURCES} "${DROPSHELF_SOURCE_DIR}/shelf_motion.c")
 add_library(look_cards OBJECT ${LOOK_SOURCES} "${DROPSHELF_SOURCE_DIR}/shelf_motion_cards.c")
 target_compile_definitions(look_cards PRIVATE LOOK_VARIANT_CARDS)

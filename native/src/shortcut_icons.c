@@ -13,11 +13,12 @@ typedef struct SyncJob
     wchar_t exe[MAX_PATH];
 } SyncJob;
 
-/// 一个快捷方式指向本程序时，图标改成 icon_index（已经是的不动）。
+// 一个快捷方式指向本程序时，图标改成 icon_index（已经是的不动）。
 static void sync_link(const wchar_t *path, const SyncJob *job)
 {
     IShellLinkW *link = NULL;
-    if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link))) return;
+    if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link)))
+        return;
     IPersistFile *file = NULL;
     if (SUCCEEDED(IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file)) && SUCCEEDED(IPersistFile_Load(file, path, STGM_READWRITE)))
     {
@@ -35,7 +36,7 @@ static void sync_link(const wchar_t *path, const SyncJob *job)
     IShellLinkW_Release(link);
 }
 
-/// folder 里的 .lnk（depth 大于 0 时再往下找一层）。
+// folder 里的 .lnk（depth 大于 0 时再往下找一层）。
 static void sync_folder(const wchar_t *folder, int depth, const SyncJob *job)
 {
     wchar_t pattern[MAX_PATH];
@@ -65,7 +66,8 @@ static void sync_known_folder(REFKNOWNFOLDERID id, const wchar_t *below, int dep
     if (SUCCEEDED(SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, NULL, &base)))
     {
         wchar_t folder[MAX_PATH];
-        if (swprintf(folder, MAX_PATH, below ? L"%ls\\%ls" : L"%ls", base, below) >= 0) sync_folder(folder, depth, job);
+        if (swprintf(folder, MAX_PATH, below ? L"%ls\\%ls" : L"%ls", base, below) >= 0)
+            sync_folder(folder, depth, job);
     }
     CoTaskMemFree(base);
 }

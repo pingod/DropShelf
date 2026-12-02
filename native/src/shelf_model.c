@@ -365,7 +365,7 @@ static bool has_value(const ShelfModel *model, const wchar_t *value, bool file_s
     {
         const ShelfItem *item = model->all_items[index];
         if (shelf_item_is_file_system(item) != file_system) continue;
-        if (file_system ? wcs_equal_ignore_case(item->value, value) : wcs_equal(item->value, value)) return true;
+        if (file_system ? path_equal(item->value, value) : wcs_equal(item->value, value)) return true;
     }
     return false;
 }
@@ -392,7 +392,7 @@ static void value_index_add(ValueIndex *index, const ShelfItem *item)
 static void value_index_begin(ValueIndex *index, const ShelfModel *model, int incoming)
 {
     *index = (ValueIndex){ .model = model, .sorted = incoming >= SORTED_FROM_COUNT };
-    index->paths.ignore_case = true;
+    index->paths.ignore_case = PATHS_IGNORE_CASE;
     for (int at = 0; index->sorted && at < model->all_count; at++) value_index_add(index, model->all_items[at]);
 }
 
@@ -557,20 +557,26 @@ int shelf_model_adopt(ShelfModel *model, ShelfItem *const *items, int count, She
 void shelf_model_move(ShelfModel *model, ShelfItem *const *items, int count, int index)
 {
     if (model->released || count <= 0 || count > model->count) return;
-    // 这些项目得都显示着，并且记下 index 前面有几个会被挪走。
-    int moved_before = 0;
+    // 这些项目得都显示着（筛选时没显示出来的不能挪），并且记下 index 前面有几个会被挪走。
+    int unique = 0;
     for (int each = 0; each < count; each++)
     {
-        int at = -1;
-        for (int position = 0; position < model->count; position++)
-            if (model->items[position] == items[each])
-            {
-                at = position;
-                break;
-            }
-        if (at < 0) return;
-        if (at < index) moved_before++;
+        if (!items[each]) return;
+        if (items[each]->marked) continue;      // 重复传入的引用只算一次。
+        items[each]->marked = true;
+        unique++;
     }
+    int moved_before = 0, found = 0;
+    for (int position = 0; position < model->count; position++)
+    {
+        ShelfItem *item = model->items[position];
+        if (!item->marked) continue;
+        item->marked = false;
+        found++;
+        if (position < index) moved_before++;
+    }
+    for (int each = 0; each < count; each++) items[each]->marked = false;
+    if (found < unique) return;
     if (index < 0 || index > model->count) index = model->count;
     int target = index - moved_before;
     // 挪走的按原来的先后排好，剩下的按原来的顺序留下。
@@ -1159,7 +1165,8 @@ void shelf_model_reveal(ShelfModel *model, ShelfItem *const *items, int count)
 static int index_of_path(const ShelfModel *model, const wchar_t *path)
 {
     for (int index = 0; index < model->all_count; index++)
-        if (shelf_item_is_file_system(model->all_items[index]) && wcs_equal_ignore_case(model->all_items[index]->value, path)) return index;
+        if (shelf_item_is_file_system(model->all_items[index]) && path_equal(model->all_items[index]->value, path))
+            return index;
     return -1;
 }
 
@@ -1171,7 +1178,7 @@ static wchar_t *find_moved_path(ShelfItemKind kind, const wchar_t *path, const F
 {
     if ((kind != ITEM_FILE && kind != ITEM_FOLDER) || !file_identity_valid(identity)) return NULL;
     wchar_t *found = file_identity_resolve(identity, path, kind == ITEM_FOLDER);
-    if (found && wcs_equal_ignore_case(found, path))
+    if (found && path_equal(found, path))
     {
         free(found);
         return NULL;

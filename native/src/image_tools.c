@@ -18,7 +18,7 @@
 #define MINIMUM_EDGE 32
 #define COMPRESS_MAXIMUM_PIXELS 40000000ll
 #define CONVERT_JPEG_QUALITY 92
-/// 转换不压缩尺寸，处理上限比压缩图片时宽：一亿像素以内原样转换，再大的在解码时缩小。
+// 转换不压缩尺寸，处理上限比压缩图片时宽：一亿像素以内原样转换，再大的在解码时缩小。
 #define CONVERT_MAXIMUM_PIXELS 100000000ll
 
 static const wchar_t *const image_extensions[] = {
@@ -39,7 +39,7 @@ bool image_is_path(const wchar_t *path)
     return false;
 }
 
-/// 网页和聊天软件普遍接受的格式；已经足够小时不需要转换。
+// 网页和聊天软件普遍接受的格式；已经足够小时不需要转换。
 static bool widely_supported(const wchar_t *path)
 {
     const wchar_t *extension = extension_of(path);
@@ -62,7 +62,7 @@ wchar_t *image_format_limit(long long maximum_bytes)
     return wcs_dup(text);
 }
 
-// ───────────── 读取 ─────────────
+/* 读取 */
 
 static int read_orientation(IWICBitmapFrameDecode *frame)
 {
@@ -90,7 +90,7 @@ static int read_orientation(IWICBitmapFrameDecode *frame)
     return orientation;
 }
 
-/// 在 source 后面接一步旋转或翻转；成功时换掉 source。
+// 在 source 后面接一步旋转或翻转；成功时换掉 source。
 static HRESULT apply_transform(IWICImagingFactory *factory, IWICBitmapSource **source, WICBitmapTransformOptions options)
 {
     IWICBitmapFlipRotator *rotator = NULL;
@@ -106,7 +106,7 @@ static HRESULT apply_transform(IWICImagingFactory *factory, IWICBitmapSource **s
     return S_OK;
 }
 
-/// 按 EXIF 方向值转正：2/4 为镜像，3 为旋转 180°，5–8 为旋转 90° 的组合（先转再左右翻转）。
+// 按 EXIF 方向值转正：2/4 为镜像，3 为旋转 180°，5–8 为旋转 90° 的组合（先转再左右翻转）。
 static HRESULT apply_orientation(IWICImagingFactory *factory, IWICBitmapSource **source, int orientation)
 {
     switch (orientation)
@@ -134,7 +134,8 @@ static HRESULT scale_to(IWICImagingFactory *factory, IWICBitmapSource **source, 
 {
     IWICBitmapScaler *scaler = NULL;
     HRESULT result = IWICImagingFactory_CreateBitmapScaler(factory, &scaler);
-    if (SUCCEEDED(result)) result = IWICBitmapScaler_Initialize(scaler, *source, width, height, WICBitmapInterpolationModeFant);
+    if (SUCCEEDED(result))
+        result = IWICBitmapScaler_Initialize(scaler, *source, width, height, WICBitmapInterpolationModeFant);
     if (FAILED(result))
     {
         if (scaler) IWICBitmapScaler_Release(scaler);
@@ -145,7 +146,7 @@ static HRESULT scale_to(IWICImagingFactory *factory, IWICBitmapSource **source, 
     return S_OK;
 }
 
-/// 透明部分铺白色（JPG 不支持透明）。按条带逐段转换，只需要几十行像素的临时缓冲区。
+// 透明部分铺白色（JPG 不支持透明）。按条带逐段转换，只需要几十行像素的临时缓冲区。
 static HRESULT flatten(IWICImagingFactory *factory, IWICBitmapSource **source)
 {
     IWICFormatConverter *converter = NULL;
@@ -203,7 +204,7 @@ static HRESULT flatten(IWICImagingFactory *factory, IWICBitmapSource **source)
     return S_OK;
 }
 
-/// 读取图片：按拍摄方向转正；flatten 时透明部分铺白色，否则保留透明。超大的图片在解码时就缩小到处理上限以内。
+// 读取图片：按拍摄方向转正；flatten 时透明部分铺白色，否则保留透明。超大的图片在解码时就缩小到处理上限以内。
 static HRESULT load(IWICImagingFactory *factory, const wchar_t *path, bool flatten_alpha, long long maximum_pixels, IWICBitmapSource **image)
 {
     *image = NULL;
@@ -212,7 +213,8 @@ static HRESULT load(IWICImagingFactory *factory, const wchar_t *path, bool flatt
     HRESULT result = SHCreateStreamOnFileEx(target, STGM_READ | STGM_SHARE_DENY_NONE, FILE_ATTRIBUTE_NORMAL, FALSE, NULL, &stream);
     free(target);
     IWICBitmapDecoder *decoder = NULL;
-    if (SUCCEEDED(result)) result = IWICImagingFactory_CreateDecoderFromStream(factory, stream, NULL, WICDecodeMetadataCacheOnDemand, &decoder);
+    if (SUCCEEDED(result))
+        result = IWICImagingFactory_CreateDecoderFromStream(factory, stream, NULL, WICDecodeMetadataCacheOnDemand, &decoder);
     IWICBitmapFrameDecode *frame = NULL;
     if (SUCCEEDED(result)) result = IWICBitmapDecoder_GetFrame(decoder, 0, &frame);
     UINT width = 0, height = 0;
@@ -248,7 +250,7 @@ static HRESULT load(IWICImagingFactory *factory, const wchar_t *path, bool flatt
     return S_OK;
 }
 
-// ───────────── 编码 ─────────────
+/* 编码 */
 
 static HRESULT reset_stream(IStream *stream)
 {
@@ -265,7 +267,7 @@ static unsigned long long stream_size(IStream *stream)
     return SUCCEEDED(IStream_Stat(stream, &stat, STATFLAG_NONAME)) ? stat.cbSize.QuadPart : 0;
 }
 
-/// 编码到 output 中，覆盖原有内容。quality 小于 0 时是 PNG。
+// 编码到 output 中，覆盖原有内容。quality 小于 0 时是 PNG。
 static HRESULT encode(IWICImagingFactory *factory, IWICBitmapSource *image, int quality, IStream *output)
 {
     HRESULT result = reset_stream(output);
@@ -296,8 +298,10 @@ static HRESULT encode(IWICImagingFactory *factory, IWICBitmapSource *image, int 
     if (SUCCEEDED(result)) result = IWICBitmapSource_GetPixelFormat(image, &source_format);
     accepted = source_format;
     if (SUCCEEDED(result)) result = IWICBitmapFrameEncode_SetPixelFormat(frame, &accepted);
-    if (SUCCEEDED(result) && !IsEqualGUID(&accepted, &source_format)) result = WICConvertBitmapSource(&accepted, image, &converted);
-    if (SUCCEEDED(result)) result = IWICBitmapFrameEncode_WriteSource(frame, converted ? converted : image, NULL);
+    if (SUCCEEDED(result) && !IsEqualGUID(&accepted, &source_format))
+        result = WICConvertBitmapSource(&accepted, image, &converted);
+    if (SUCCEEDED(result))
+        result = IWICBitmapFrameEncode_WriteSource(frame, converted ? converted : image, NULL);
     if (SUCCEEDED(result)) result = IWICBitmapFrameEncode_Commit(frame);
     if (SUCCEEDED(result)) result = IWICBitmapEncoder_Commit(encoder);
     if (converted) IWICBitmapSource_Release(converted);
@@ -307,7 +311,7 @@ static HRESULT encode(IWICImagingFactory *factory, IWICBitmapSource *image, int 
     return result;
 }
 
-/// 把缩放结果固定下来，之后多次编码不必每次重新缩放。
+// 把缩放结果固定下来，之后多次编码不必每次重新缩放。
 static HRESULT resize(IWICImagingFactory *factory, IWICBitmapSource **image, double ratio)
 {
     UINT width = 0, height = 0;
@@ -320,7 +324,8 @@ static HRESULT resize(IWICImagingFactory *factory, IWICBitmapSource **image, dou
     IWICBitmapSource_AddRef(scaled);
     result = scale_to(factory, &scaled, scaled_width, scaled_height);
     IWICBitmap *bitmap = NULL;
-    if (SUCCEEDED(result)) result = IWICImagingFactory_CreateBitmapFromSource(factory, scaled, WICBitmapCacheOnLoad, &bitmap);
+    if (SUCCEEDED(result))
+        result = IWICImagingFactory_CreateBitmapFromSource(factory, scaled, WICBitmapCacheOnLoad, &bitmap);
     IWICBitmapSource_Release(scaled);
     if (FAILED(result)) return result;
     IWICBitmapSource_Release(*image);
@@ -352,11 +357,11 @@ static long long probe_quality(void *context, int quality)
     return size;
 }
 
-/// 找出不超过上限的最高画质；最低画质仍然过大时按比例缩小后重试。两个缓冲区轮流使用，一个存目前最好的结果，另一个写新的候选。
-/// 返回装着结果的那个（另一个调用方照常释放）。
-/// 每编码一次都要处理整张图片，所以能省就省：画质按估计的位置去试（见 image_quality_search）；
-/// 缩小以后先试最低画质——尺寸是按“最低画质刚好放得下”算的，最高画质几乎不可能放得下，不值得先花一次去试，
-/// 它留在搜索范围里，真放得下时照样会选到。
+// 找出不超过上限的最高画质；最低画质仍然过大时按比例缩小后重试。两个缓冲区轮流使用，一个存目前最好的结果，另一个写新的候选。
+// 返回装着结果的那个（另一个调用方照常释放）。
+// 每编码一次都要处理整张图片，所以能省就省：画质按估计的位置去试（见 image_quality_search）；
+// 缩小以后先试最低画质——尺寸是按“最低画质刚好放得下”算的，最高画质几乎不可能放得下，不值得先花一次去试，
+// 它留在搜索范围里，真放得下时照样会选到。
 static IStream *encode_within_limit(IWICImagingFactory *factory, IWICBitmapSource *image, long long maximum_bytes, IStream *best, IStream *candidate,
     HRESULT *result)
 {
@@ -419,9 +424,9 @@ static IStream *encode_within_limit(IWICImagingFactory *factory, IWICBitmapSourc
     return SUCCEEDED(*result) ? found : NULL;
 }
 
-// ───────────── 保存 ─────────────
+/* 保存 */
 
-/// 先写到临时文件，写完再改名，不会留下写了一半的文件。
+// 先写到临时文件，写完再改名，不会留下写了一半的文件。
 static bool save_stream(IStream *stream, const wchar_t *directory, const wchar_t *output)
 {
     HGLOBAL memory = NULL;
@@ -465,7 +470,8 @@ static wchar_t *output_directory_for(const wchar_t *source, const wchar_t *reque
 static IWICImagingFactory *create_factory(void)
 {
     IWICImagingFactory *factory = NULL;
-    if (FAILED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&factory))) return NULL;
+    if (FAILED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&factory)))
+        return NULL;
     return factory;
 }
 
@@ -480,7 +486,8 @@ ImageStatus image_compress(const wchar_t *source, long long maximum_bytes, const
     *output = NULL;
     if (!is_file(source) || !image_is_path(source)) return IMAGE_NOT_IMAGE;
     long long size = 0;
-    if (file_size_of(source, &size) && size <= maximum_bytes && widely_supported(source)) return IMAGE_ALREADY;
+    if (file_size_of(source, &size) && size <= maximum_bytes && widely_supported(source))
+        return IMAGE_ALREADY;
 
     IWICImagingFactory *factory = create_factory();
     IWICBitmapSource *image = NULL;
@@ -494,7 +501,8 @@ ImageStatus image_compress(const wchar_t *source, long long maximum_bytes, const
     if (encoded && (long long)stream_size(encoded) <= maximum_bytes)
     {
         wchar_t *directory = output_directory_for(source, output_directory);
-        wchar_t *stem = path_file_stem(source), *limit = image_format_limit(maximum_bytes);
+        wchar_t *stem = path_file_stem(source);
+        wchar_t *limit = image_format_limit(maximum_bytes);
         WStr base = {0};
         wstr_appendf(&base, L"%ls-%ls", stem, limit);
         wchar_t *target = directory ? path_available(directory, base.data, L".jpg") : NULL;

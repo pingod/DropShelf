@@ -1,5 +1,4 @@
 // 快速操作页：置物架上显示的几个位置和更多操作。把操作卡片拖到位置上替换或交换；自定义操作拖到窗口底部删除。
-// 和 C# 版 MainWindow.ActionDrag.cs、SettingsViewModel 里的快速操作部分对应。
 #include "main_window_internal.h"
 #include "lang.h"
 #include "quick_action.h"
@@ -10,7 +9,7 @@
 
 #define DRAG_THRESHOLD 4.0f
 #define DELETE_ZONE_HEIGHT 120.0f
-/// 内置操作拖进底部区域时最多陷进去的深度。
+// 内置操作拖进底部区域时最多陷进去的深度。
 #define LOCKED_SINK 28.0f
 
 typedef struct ActionCard
@@ -43,7 +42,7 @@ static bool ghost_visible, ghost_bouncing;
 static bool zone_custom;                // 拖着的是自定义操作（红色、可以删除），否则是内置操作（灰色）
 static wchar_t *ghost_glyph, *ghost_title;
 
-// ───────────── 修改设置 ─────────────
+/* 修改设置 */
 
 typedef struct AssignChange
 {
@@ -51,7 +50,7 @@ typedef struct AssignChange
     const wchar_t *id;
 } AssignChange;
 
-/// 把操作放到指定位置。已在其他位置的操作与原位置的操作互换，避免同一个操作出现两次。
+// 把操作放到指定位置。已在其他位置的操作与原位置的操作互换，避免同一个操作出现两次。
 static void change_assign(AppSettings *settings, void *context)
 {
     const AssignChange *change = context;
@@ -77,7 +76,7 @@ void actions_assign_slot(int index, const wchar_t *id)
     app_update_settings(change_assign, &change);
 }
 
-/// 删除自定义操作；它所在的位置原地换成一个没用到的内置操作，其他按钮不移动。
+// 删除自定义操作；它所在的位置原地换成一个没用到的内置操作，其他按钮不移动。
 static void change_delete(AppSettings *settings, void *context)
 {
     const wchar_t *id = context;
@@ -111,7 +110,7 @@ void actions_delete_custom(const wchar_t *id)
     free(copy);
 }
 
-// ───────────── 卡片 ─────────────
+/* 卡片 */
 
 static const GfxTextStyle glyph_style = { GFX_FONT_ICON, 20, 400, false, false, GFX_ALIGN_CENTER, GFX_ALIGN_START };
 static const GfxTextStyle title_style = { GFX_FONT_TEXT, 14, 400, false, true, GFX_ALIGN_CENTER, GFX_ALIGN_START };
@@ -176,7 +175,8 @@ static void card_paint(UiElement *element, double time)
     bool cards = theme_is_cards();
     gfx_fill_rounded(bounds, 6, theme_color(card->drop_target ? THEME_ACCENT_FAINT : cards ? THEME_SETTING_ROW : THEME_CARD));
     gfx_stroke_rounded(bounds, 6, theme_color(card->drop_target ? THEME_ACCENT : cards ? THEME_SETTING_ROW_BORDER : THEME_CARD_BORDER), 1);
-    Color primary = theme_color(THEME_TEXT_PRIMARY), secondary = theme_color(THEME_TEXT_SECONDARY);
+    Color primary = theme_color(THEME_TEXT_PRIMARY);
+    Color secondary = theme_color(THEME_TEXT_SECONDARY);
     if (card->slot >= 0)
     {
         float y = bounds.top + 14;
@@ -190,7 +190,8 @@ static void card_paint(UiElement *element, double time)
             // 拖到上面时位置换成“替换/交换”。
             GfxTextStyle glyph = { GFX_FONT_ICON, 11, 400, false, false, GFX_ALIGN_START, GFX_ALIGN_CENTER };
             GfxTextStyle text = { GFX_FONT_TEXT, 12, 400, false, false, GFX_ALIGN_START, GFX_ALIGN_CENTER };
-            float glyph_width = gfx_text_measure(GLYPH_SWAP, &glyph, 0).width, text_width = gfx_text_measure(S(card->drop_hint), &text, 0).width;
+            float glyph_width = gfx_text_measure(GLYPH_SWAP, &glyph, 0).width;
+            float text_width = gfx_text_measure(S(card->drop_hint), &text, 0).width;
             float width = 8 + glyph_width + 5 + text_width + 10;
             float left = (row.left + row.right - width) / 2;
             GfxRect pill = { left, row.top, left + width, row.bottom };
@@ -208,11 +209,13 @@ static void card_paint(UiElement *element, double time)
         glyph.vertical = GFX_ALIGN_CENTER;
         float glyph_width = gfx_text_measure(card->glyph_text, &glyph, 0).width;
         gfx_text_draw(card->glyph_text, (GfxRect){ bounds.left + 16, bounds.top, bounds.left + 16 + glyph_width + 1, bounds.bottom }, &glyph, primary);
-        float left = bounds.left + 16 + glyph_width + 16, right = bounds.right - 12 - (card->edit ? 68 + 12 : 12);
+        float left = bounds.left + 16 + glyph_width + 16;
+        float right = bounds.right - 12 - (card->edit ? 68 + 12 : 12);
         GfxTextStyle title = title_style, description = small_style;
         title.align = description.align = GFX_ALIGN_START;
         description.vertical = GFX_ALIGN_START;
-        float title_height = line_height(&title), description_height = line_height(&description);
+        float title_height = line_height(&title);
+        float description_height = line_height(&description);
         float top = (bounds.top + bounds.bottom - title_height - 2 - description_height) / 2;
         gfx_text_draw(card->title, (GfxRect){ left, top, right, top + title_height }, &title, primary);
         top += title_height + 2;
@@ -336,7 +339,7 @@ static StringId slot_position(int index, int layout)
     }
 }
 
-/// 操作的布局、位置、自定义操作的内容和界面语言：变了才重建卡片。
+// 操作的布局、位置、自定义操作的内容和界面语言：变了才重建卡片。
 static wchar_t *build_key(const AppSettings *settings)
 {
     WStr key = {0};
@@ -427,7 +430,7 @@ void actions_build(UiElement *content)
     actions_refresh();
 }
 
-// ───────────── 拖动 ─────────────
+/* 拖动 */
 
 bool actions_dragging(void)
 {
@@ -491,14 +494,15 @@ static ActionCard *slot_at(float x, float y)
         float lx = x, ly = y;
         ui_element_to_local(child, &lx, &ly);
         GfxRect bounds = child->bounds;
-        if (lx >= bounds.left && lx < bounds.right && ly >= bounds.top && ly < bounds.bottom) return (ActionCard *)child;
+        if (lx >= bounds.left && lx < bounds.right && ly >= bounds.top && ly < bounds.bottom)
+            return (ActionCard *)child;
     }
     return NULL;
 }
 
 static void update_drag(float x, float y)
 {
-    GfxSize size = ui_window_size(M->window);
+    GfxSize size = ui_window_size(main_shell.window);
     float zone_top = size.height - DELETE_ZONE_HEIGHT;
     // 内置操作拖进底部区域时像碰到弹性边界：越往下越拖不动，最多陷进去一小段。
     float follow_y = zone_custom || y <= zone_top ? y : zone_top + LOCKED_SINK * (1 - expf(-(y - zone_top) / LOCKED_SINK));
@@ -533,7 +537,7 @@ static void end_drag(bool apply)
     else if (zone)
     {
         // 内置操作在底部松手：跟随的卡片弹回区域上方并淡出。
-        GfxSize size = ui_window_size(M->window);
+        GfxSize size = ui_window_size(main_shell.window);
         float top = size.height - DELETE_ZONE_HEIGHT - 40;
         ghost_visible = true;
         ghost_bouncing = true;
@@ -579,12 +583,12 @@ void actions_animate(double time)
     if (running) main_request_frame();
 }
 
-/// 拖动快速操作时窗口底部发光：自定义操作为红色，拖进去后提示松开删除；内置操作为灰色，提示不能删除。
+// 拖动快速操作时窗口底部发光：自定义操作为红色，拖进去后提示松开删除；内置操作为灰色，提示不能删除。
 void actions_paint_overlay(double time)
 {
     (void)time;
     float zone = (float)zone_opacity.value;
-    GfxSize size = ui_window_size(M->window);
+    GfxSize size = ui_window_size(main_shell.window);
     if (zone > 0.001f)
     {
         Color color = zone_custom ? COLOR_RGB(0xE5, 0x00, 0x0F) : COLOR_RGB(0x80, 0x80, 0x80);
@@ -602,7 +606,8 @@ void actions_paint_overlay(double time)
             GfxTextStyle text_style = { GFX_FONT_TEXT, 13, 400, false, false, GFX_ALIGN_START, GFX_ALIGN_CENTER };
             float glyph_width = gfx_text_measure(glyph, &glyph_style_small, 0).width;
             GfxSize text_size = gfx_text_measure(text, &text_style, 0);
-            float width = 12 + glyph_width + 8 + text_size.width + 14, height = text_size.height + 11;
+            float width = 12 + glyph_width + 8 + text_size.width + 14;
+            float height = text_size.height + 11;
             float left = (size.width - width) / 2, top = size.height - 28 - height;
             gfx_push_opacity(hint);
             gfx_fill_rounded((GfxRect){ left, top, left + width, top + height }, 14, color);
@@ -619,7 +624,8 @@ void actions_paint_overlay(double time)
         GfxTextStyle text = { GFX_FONT_TEXT, 13, 400, false, false, GFX_ALIGN_START, GFX_ALIGN_CENTER };
         float glyph_width = gfx_text_measure(ghost_glyph, &glyph, 0).width;
         GfxSize text_size = gfx_text_measure(ghost_title, &text, 0);
-        float width = 12 + glyph_width + 10 + text_size.width + 16, height = text_size.height + 17;
+        float width = 12 + glyph_width + 10 + text_size.width + 16;
+        float height = text_size.height + 17;
         GfxRect rect = { ghost_x, ghost_y, ghost_x + width, ghost_y + height };
         gfx_push_opacity(opacity);
         gfx_shadow(rect, 8, 18, 0, 4, COLOR_ARGB(56, 0, 0, 0));
@@ -647,7 +653,7 @@ void actions_close(void)
     anim_set(&zone_opacity, 0);
 }
 
-// ───────────── 测试用 ─────────────
+/* 测试用 */
 
 int actions_slot_count(void)
 {

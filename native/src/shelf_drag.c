@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-// ───────────── 数据对象 ─────────────
+/* 数据对象 */
 
 bool data_set_bytes(IDataObject *data, CLIPFORMAT format, const void *bytes, size_t size)
 {
@@ -64,7 +64,7 @@ static IDataObject *create_empty_data(void)
     return data;
 }
 
-// ───────────── 预先解析的路径 ─────────────
+/* 预先解析的路径 */
 // 把路径解析成外壳的标识（SHParseDisplayName）每个要好几毫秒，拖出八个文件时按下就要卡几十毫秒。
 // 项目放上置物架时就在后台解析好留着，拖出时直接复制一份。文件的属性、大小、修改时间和当时不一样了就重新解析。
 
@@ -90,7 +90,7 @@ static bool same_file_data(const CachedPidl *entry, const WIN32_FILE_ATTRIBUTE_D
            entry->size_high == data->nFileSizeHigh && entry->size_low == data->nFileSizeLow;
 }
 
-/// 找到还能用的就返回一份副本（用 CoTaskMemFree 释放），否则返回 NULL。
+// 找到还能用的就返回一份副本（用 CoTaskMemFree 释放），否则返回 NULL。
 static PIDLIST_ABSOLUTE pidl_cache_find(const wchar_t *path, const WIN32_FILE_ATTRIBUTE_DATA *data)
 {
     PIDLIST_ABSOLUTE copy = NULL;
@@ -110,7 +110,7 @@ static PIDLIST_ABSOLUTE pidl_cache_find(const wchar_t *path, const WIN32_FILE_AT
     return copy;
 }
 
-/// 记下一份副本：同一路径的旧记录直接换掉，满了换掉最久没用的。
+// 记下一份副本：同一路径的旧记录直接换掉，满了换掉最久没用的。
 static void pidl_cache_store(const wchar_t *path, PCIDLIST_ABSOLUTE pidl, const WIN32_FILE_ATTRIBUTE_DATA *data)
 {
     PIDLIST_ABSOLUTE copy = ILCloneFull(pidl);
@@ -118,7 +118,8 @@ static void pidl_cache_store(const wchar_t *path, PCIDLIST_ABSOLUTE pidl, const 
     AcquireSRWLockExclusive(&pidl_lock);
     CachedPidl *slot = NULL;
     for (int index = 0; index < PIDL_CACHE_SIZE && !slot; index++)
-        if (pidl_cache[index].path && wcs_equal_ignore_case(pidl_cache[index].path, path)) slot = &pidl_cache[index];
+        if (pidl_cache[index].path && wcs_equal_ignore_case(pidl_cache[index].path, path))
+            slot = &pidl_cache[index];
     for (int index = 0; index < PIDL_CACHE_SIZE && !slot; index++)
         if (!pidl_cache[index].path) slot = &pidl_cache[index];
     if (!slot)
@@ -139,7 +140,7 @@ static void pidl_cache_store(const wchar_t *path, PCIDLIST_ABSOLUTE pidl, const 
     ReleaseSRWLockExclusive(&pidl_lock);
 }
 
-/// 解析一个路径，能用缓存时用缓存。返回的标识用 CoTaskMemFree 释放；解析不了时返回 NULL。
+// 解析一个路径，能用缓存时用缓存。返回的标识用 CoTaskMemFree 释放；解析不了时返回 NULL。
 static PIDLIST_ABSOLUTE parse_path(const wchar_t *path, bool *from_cache)
 {
     WIN32_FILE_ATTRIBUTE_DATA data;
@@ -230,7 +231,7 @@ static IDataObject *create_file_data(const StrList *paths)
     return NULL;
 }
 
-// ───────────── 结果 ─────────────
+/* 结果 */
 
 DWORD drag_allowed_effects(bool move_mode, bool has_temporary_files)
 {
@@ -253,7 +254,7 @@ DragOutResult drag_resolve(HRESULT result, DWORD effect, int performed, int logi
     return source_missing ? DRAG_OUT_MOVED : DRAG_OUT_CANCELLED;
 }
 
-// ───────────── 拖动图像 ─────────────
+/* 拖动图像 */
 
 #define IMAGE_CANVAS 120.0f
 #define IMAGE_CARD 78.0f
@@ -267,16 +268,18 @@ static void draw_card(ShelfItem *item, float angle)
     GfxRect shadow = { rect.left, rect.top + 2, rect.right, rect.bottom + 2 };
     gfx_fill_rounded(shadow, 9, COLOR_ARGB(0x22, 0, 0, 0));
     gfx_fill_rounded(rect, 9, dark ? COLOR_RGB(0x3B, 0x3B, 0x3B) : COLOR_WHITE);
-    // WPF 的笔画在边缘两侧各一半：往外扩半个线宽再按“画在里面”画。
+    // 居中描边：向外扩半个线宽后再按内侧描边绘制。
     GfxRect outline = { rect.left - 0.5f, rect.top - 0.5f, rect.right + 0.5f, rect.bottom + 0.5f };
     gfx_stroke_rounded(outline, 9.5f, dark ? COLOR_ARGB(0x40, 255, 255, 255) : COLOR_ARGB(0x26, 0, 0, 0), 1);
     GfxRect inner = { rect.left + 8, rect.top + 8, rect.right - 8, rect.bottom - 8 };
     if (item->thumbnail)
     {
-        float width = (float)gfx_image_width(item->thumbnail), height = (float)gfx_image_height(item->thumbnail);
+        float width = (float)gfx_image_width(item->thumbnail);
+        float height = (float)gfx_image_height(item->thumbnail);
         float ratio = fminf((inner.right - inner.left) / width, (inner.bottom - inner.top) / height);
         float w = width * ratio, h = height * ratio;
-        float x = inner.left + (inner.right - inner.left - w) / 2, y = inner.top + (inner.bottom - inner.top - h) / 2;
+        float x = inner.left + (inner.right - inner.left - w) / 2;
+        float y = inner.top + (inner.bottom - inner.top - h) / 2;
         gfx_draw_image(item->thumbnail, (GfxRect){ x, y, x + w, y + h }, 1);
     }
     else
@@ -303,7 +306,7 @@ static void draw_badge(int count)
     gfx_text_draw(text, rect, &style, COLOR_WHITE);
 }
 
-/// 拖动时跟着光标的缩略图堆叠和数量角标。
+// 拖动时跟着光标的缩略图堆叠和数量角标。
 static bool render_drag_image(ShelfItem **items, int count, float scale, SHDRAGIMAGE *image)
 {
     int pixels = (int)lroundf(IMAGE_CANVAS * scale);
@@ -328,7 +331,8 @@ static bool render_drag_image(ShelfItem **items, int count, float scale, SHDRAGI
 static void set_drag_image(IDataObject *data, ShelfItem **items, int count, float scale)
 {
     IDragSourceHelper2 *helper = NULL;
-    if (FAILED(CoCreateInstance(&CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER, &IID_IDragSourceHelper2, (void **)&helper)) || !helper) return;
+    if (FAILED(CoCreateInstance(&CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER, &IID_IDragSourceHelper2, (void **)&helper)) || !helper)
+        return;
     IDragSourceHelper2_SetFlags(helper, DSH_ALLOWDROPDESCRIPTIONTEXT);
     SHDRAGIMAGE image = {0};
     if (render_drag_image(items, count, scale, &image) && FAILED(IDragSourceHelper2_InitializeFromBitmap(helper, &image, data)))
@@ -336,7 +340,7 @@ static void set_drag_image(IDataObject *data, ShelfItem **items, int count, floa
     IDragSourceHelper2_Release(helper);
 }
 
-// ───────────── 拖放来源（系统的默认来源不可用时） ─────────────
+/* 拖放来源（系统的默认来源不可用时） */
 
 static HRESULT STDMETHODCALLTYPE source_query_interface(IDropSource *self, REFIID id, void **object)
 {
@@ -352,7 +356,7 @@ static HRESULT STDMETHODCALLTYPE source_query_interface(IDropSource *self, REFII
 static ULONG STDMETHODCALLTYPE source_add_ref(IDropSource *self) { (void)self; return 2; }
 static ULONG STDMETHODCALLTYPE source_release(IDropSource *self) { (void)self; return 1; }
 
-/// 按住的左键松开时放下，按 Esc 时取消。
+// 按住的左键松开时放下，按 Esc 时取消。
 static HRESULT STDMETHODCALLTYPE source_query_continue(IDropSource *self, BOOL escape, DWORD keys)
 {
     (void)self;
@@ -369,7 +373,7 @@ static HRESULT STDMETHODCALLTYPE source_give_feedback(IDropSource *self, DWORD e
 static IDropSourceVtbl source_functions = { source_query_interface, source_add_ref, source_release, source_query_continue, source_give_feedback };
 static IDropSource default_source = { &source_functions };
 
-// ───────────── 拖出 ─────────────
+/* 拖出 */
 
 DragOutOutcome drag_out(const DragOutRequest *request)
 {
@@ -407,7 +411,8 @@ DragOutOutcome drag_out(const DragOutRequest *request)
         if (data && text.data)
         {
             data_set_bytes(data, CF_UNICODETEXT, text.data, (text.length + 1) * sizeof(wchar_t));
-            if (request->count == 1 && request->items[0]->kind == ITEM_LINK) data_set_unicode(data, L"UniformResourceLocatorW", request->items[0]->value);
+            if (request->count == 1 && request->items[0]->kind == ITEM_LINK)
+                data_set_unicode(data, L"UniformResourceLocatorW", request->items[0]->value);
         }
         wstr_free(&text);
         allowed = DROPEFFECT_COPY;
@@ -423,7 +428,8 @@ DragOutOutcome drag_out(const DragOutRequest *request)
     ReleaseCapture();
     DWORD effect = DROPEFFECT_NONE;
     HRESULT result = SHDoDragDrop(request->owner, data, NULL, allowed, &effect);
-    if (result == E_INVALIDARG) result = SHDoDragDrop(request->owner, data, &default_source, allowed, &effect);
+    if (result == E_INVALIDARG)
+        result = SHDoDragDrop(request->owner, data, &default_source, allowed, &effect);
 
     int performed = data_get_int32(data, CFSTR_PERFORMEDDROPEFFECT);
     int logical = data_get_int32(data, CFSTR_LOGICALPERFORMEDDROPEFFECT);
@@ -440,7 +446,7 @@ DragOutOutcome drag_out(const DragOutRequest *request)
     return outcome;
 }
 
-// ───────────── 拖入时的系统反馈 ─────────────
+/* 拖入时的系统反馈 */
 
 struct DropTargetHelper
 {

@@ -1,4 +1,4 @@
-// 弹出菜单：托盘图标的右键菜单，以及置物架的“更多”和右键菜单。外观与 C# 版的菜单样式相同。
+// 自绘弹出菜单（托盘右键菜单与置物架菜单）。
 // 可以带一层子菜单（“最近关闭的置物架”）：悬停一会儿或点按时在旁边展开。
 // 主菜单和子菜单画在同一个窗口里，窗口大小一开始就按两者合起来的范围定好，展开子菜单时不用另开窗口，也不会抢走焦点。
 #include "ui.h"
@@ -15,7 +15,7 @@
 #define BOX_RADIUS 8.0f
 #define BOX_MINIMUM_WIDTH 180.0f
 #define SUBMENU_MINIMUM_WIDTH 220.0f
-#define SUBMENU_OVERLAP 3.0f    // 子菜单的方框压住主菜单右边一点（WPF 里弹出框往右偏 2，再减去主菜单的边框和内边距）
+#define SUBMENU_OVERLAP 3.0f    // 子菜单与主菜单右边缘的重叠宽度
 #define SUBMENU_RISE 6.0f       // 子菜单的方框比它的标题那一行高出这么多
 #define ITEM_HEIGHT 32.0f
 #define ITEM_GAP 1.0f           // 每项上下各留 1
@@ -71,7 +71,7 @@ static const GfxTextStyle glyph_style = { GFX_FONT_ICON, 16, 400, false, false, 
 static const GfxTextStyle check_style = { GFX_FONT_ICON, 14, 400, false, false, GFX_ALIGN_START, GFX_ALIGN_CENTER };
 static const GfxTextStyle chevron_style = { GFX_FONT_ICON, 11, 400, false, false, GFX_ALIGN_END, GFX_ALIGN_CENTER };
 
-// ───────────── 内容 ─────────────
+/* 内容 */
 
 static void free_panel(Panel *panel)
 {
@@ -122,7 +122,7 @@ static float text_width(const MenuItem *item)
     return item->max_width > 0 && width > item->max_width ? item->max_width : width;
 }
 
-/// 算出每一项的位置和方框的大小。
+// 算出每一项的位置和方框的大小。
 static void layout_panel(Panel *panel, float minimum_width)
 {
     float width = 0, top = 0;
@@ -138,8 +138,10 @@ static void layout_panel(Panel *panel, float minimum_width)
         {
             item->height = ITEM_HEIGHT + ITEM_GAP * 2;
             float needed = ITEM_PADDING_LEFT + ICON_COLUMN + text_width(item) + ITEM_PADDING_RIGHT;
-            if (item->gesture && *item->gesture) needed += GESTURE_GAP + gfx_text_measure(item->gesture, &gesture_style, 0).width;
-            else if (item->submenu) needed += GESTURE_GAP + gfx_text_measure(GLYPH_CHEVRON, &chevron_style, 0).width;
+            if (item->gesture && *item->gesture)
+                needed += GESTURE_GAP + gfx_text_measure(item->gesture, &gesture_style, 0).width;
+            else if (item->submenu)
+                needed += GESTURE_GAP + gfx_text_measure(GLYPH_CHEVRON, &chevron_style, 0).width;
             if (needed > width) width = needed;
         }
         top += item->height;
@@ -173,11 +175,12 @@ static bool inside(GfxRect rect, float x, float y)
 static int item_at(const Panel *panel, float x, float y)
 {
     for (int index = 0; index < panel->count; index++)
-        if (inside(item_bounds(panel, &panel->items[index]), x, y)) return selectable(panel, index) ? index : -1;
+        if (inside(item_bounds(panel, &panel->items[index]), x, y))
+            return selectable(panel, index) ? index : -1;
     return -1;
 }
 
-// ───────────── 状态 ─────────────
+/* 状态 */
 
 static void update_tooltip(void)
 {
@@ -265,7 +268,7 @@ static void choose(const Panel *panel, int index)
     if (chosen) chosen(id, context);
 }
 
-// ───────────── 绘制 ─────────────
+/* 绘制 */
 
 static void paint_panel(Panel *panel, double time, int open_index)
 {
@@ -291,9 +294,11 @@ static void paint_panel(Panel *panel, double time, int open_index)
             continue;
         }
         GfxRect row = { bounds.left, bounds.top + ITEM_GAP, bounds.right, bounds.bottom - ITEM_GAP };
-        if (index == panel->highlighted || index == open_index) gfx_fill_rounded(row, 4, theme_color(THEME_SUBTLE_HOVER));
+        if (index == panel->highlighted || index == open_index)
+            gfx_fill_rounded(row, 4, theme_color(THEME_SUBTLE_HOVER));
         Color color = theme_color(item->disabled ? THEME_TEXT_DISABLED : THEME_TEXT_PRIMARY);
-        float left = row.left + ITEM_PADDING_LEFT, right = row.right - ITEM_PADDING_RIGHT;
+        float left = row.left + ITEM_PADDING_LEFT;
+        float right = row.right - ITEM_PADDING_RIGHT;
         GfxRect icon = { left, row.top, left + ICON_COLUMN, row.bottom };
         if (item->checked) gfx_text_draw(L"\xE73E", icon, &check_style, color);
         else if (item->glyph) gfx_text_draw(item->glyph, icon, &glyph_style, color);
@@ -323,7 +328,7 @@ static void menu_paint(UiWindow *window, void *context, double time)
     if (open_submenu) paint_panel(open_submenu, time, -1);
 }
 
-// ───────────── 鼠标和键盘 ─────────────
+/* 鼠标和键盘 */
 
 static void hover(float x, float y)
 {
@@ -389,7 +394,7 @@ static bool menu_mouse(UiWindow *window, void *context, const UiMouseEvent *even
     return true;
 }
 
-/// 从 from 往 step 的方向找下一个能选的项，到头了绕回来。
+// 从 from 往 step 的方向找下一个能选的项，到头了绕回来。
 static int next_selectable(const Panel *panel, int from, int step)
 {
     for (int tries = 0, index = from; tries < panel->count; tries++)
@@ -422,7 +427,8 @@ static bool menu_key(UiWindow *window, void *context, unsigned key)
             return true;
         }
         case VK_RIGHT:
-            if (panel == &root && root.highlighted >= 0 && root.items[root.highlighted].submenu) open_submenu_at(root.highlighted, true);
+            if (panel == &root && root.highlighted >= 0 && root.items[root.highlighted].submenu)
+                open_submenu_at(root.highlighted, true);
             return true;
         case VK_DOWN:
             if (panel == &root && open_submenu) close_submenu();
@@ -434,7 +440,8 @@ static bool menu_key(UiWindow *window, void *context, unsigned key)
             return true;
         case VK_RETURN:
         case VK_SPACE:
-            if (panel == &root && root.highlighted >= 0 && root.items[root.highlighted].submenu) open_submenu_at(root.highlighted, true);
+            if (panel == &root && root.highlighted >= 0 && root.items[root.highlighted].submenu)
+                open_submenu_at(root.highlighted, true);
             else choose(panel, panel->highlighted);
             return true;
         default: return false;
@@ -478,7 +485,7 @@ bool ui_menu_is_open(void)
     return menu_window != NULL;
 }
 
-// ───────────── 打开 ─────────────
+/* 打开 */
 
 void ui_menu_show(const UiMenuItem *items, int count, int x, int y, UiMenuHandler chosen, void *context)
 {
@@ -528,7 +535,8 @@ void ui_menu_show(const UiMenuItem *items, int count, int x, int y, UiMenuHandle
     MONITORINFO monitor = { .cbSize = sizeof(monitor) };
     GetMonitorInfoW(MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST), &monitor);
     RECT work = monitor.rcWork;
-    int box_w = (int)(root.width * scale + 0.5f), box_h = (int)(root.height * scale + 0.5f);
+    int box_w = (int)(root.width * scale + 0.5f);
+    int box_h = (int)(root.height * scale + 0.5f);
     // 默认方框的左上角在光标处；右边或下边放不下时翻到另一侧，还放不下就贴着工作区的边。
     int left = x + box_w > work.right ? x - box_w : x;
     int top = y + box_h > work.bottom ? y - box_h : y;
@@ -536,15 +544,18 @@ void ui_menu_show(const UiMenuItem *items, int count, int x, int y, UiMenuHandle
     if (top < work.top) top = work.top;
 
     // 子菜单的位置（相对主菜单方框的左上角，DIP）：默认在右边，放不下就放左边；下面放不下时往上挪。
-    float work_left = (work.left - left) / scale, work_right = (work.right - left) / scale;
-    float work_top = (work.top - top) / scale, work_bottom = (work.bottom - top) / scale;
+    float work_left = (work.left - left) / scale;
+    float work_right = (work.right - left) / scale;
+    float work_top = (work.top - top) / scale;
+    float work_bottom = (work.bottom - top) / scale;
     float min_x = 0, min_y = 0, max_x = root.width, max_y = root.height;
     for (int index = 0; index < root.count; index++)
     {
         Panel *submenu = root.items[index].submenu;
         if (!submenu) continue;
         float sub_left = root.width - SUBMENU_OVERLAP;
-        if (sub_left + submenu->width > work_right && -(submenu->width - SUBMENU_OVERLAP) >= work_left) sub_left = -(submenu->width - SUBMENU_OVERLAP);
+        if (sub_left + submenu->width > work_right && -(submenu->width - SUBMENU_OVERLAP) >= work_left)
+            sub_left = -(submenu->width - SUBMENU_OVERLAP);
         float sub_top = BOX_INSET + root.items[index].top + ITEM_GAP - SUBMENU_RISE;
         if (sub_top + submenu->height > work_bottom) sub_top = work_bottom - submenu->height;
         if (sub_top < work_top) sub_top = work_top;
@@ -566,7 +577,8 @@ void ui_menu_show(const UiMenuItem *items, int count, int x, int y, UiMenuHandle
         submenu->left += origin_x;
         submenu->top += origin_y;
     }
-    float width = origin_x + max_x + MARGIN_RIGHT, height = origin_y + max_y + MARGIN_BOTTOM;
+    float width = origin_x + max_x + MARGIN_RIGHT;
+    float height = origin_y + max_y + MARGIN_BOTTOM;
     ui_window_place(menu_window, left - (int)(origin_x * scale + 0.5f), top - (int)(origin_y * scale + 0.5f), width, height);
 
     anim_set(&root.fade, 0);

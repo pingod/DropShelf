@@ -54,7 +54,8 @@ bool task_initialize(void)
 static void finish(Task *task)
 {
     // 窗口已经没了（正在退出）就不再回调。
-    if (shutting_down || !task_window || !PostMessageW(task_window, MESSAGE_TASK_DONE, 0, (LPARAM)task)) free(task);
+    if (shutting_down || !task_window || !PostMessageW(task_window, MESSAGE_TASK_DONE, 0, (LPARAM)task))
+        free(task);
 }
 
 static DWORD WINAPI run_task(void *parameter)
@@ -95,12 +96,13 @@ void task_delay(unsigned milliseconds, TaskDone done, void *data)
     task->done = done;
     task->data = data;
     // 计时器的编号就是任务本身，每个任务一个计时器。
-    if (!task_window || !SetTimer(task_window, (UINT_PTR)task, milliseconds ? milliseconds : 1, NULL)) free(task);
+    if (!task_window || !SetTimer(task_window, (UINT_PTR)task, milliseconds ? milliseconds : 1, NULL))
+        free(task);
 }
 
-// ───────────── 图片处理线程 ─────────────
+/* 图片处理线程 */
 
-/// 一个单线程套间的工作线程和它的队列，按顺序做完排进来的工作。
+// 一个单线程套间的工作线程和它的队列，按顺序做完排进来的工作。
 typedef struct Worker
 {
     INIT_ONCE once;
@@ -111,7 +113,7 @@ typedef struct Worker
     const wchar_t *name;
 } Worker;
 
-/// 取缩略图（晚一点出现不影响操作）；压缩、转换图片（用户在等结果，可能要好几秒）另用一个，不和缩略图互相耽误。
+// 取缩略图（晚一点出现不影响操作）；压缩、转换图片（用户在等结果，可能要好几秒）另用一个，不和缩略图互相耽误。
 static Worker imaging = { INIT_ONCE_STATIC_INIT, {0}, {0}, NULL, NULL, NULL, L"图片处理线程" };
 static Worker long_imaging = { INIT_ONCE_STATIC_INIT, {0}, {0}, NULL, NULL, NULL, L"图片转换线程" };
 

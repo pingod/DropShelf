@@ -2,6 +2,7 @@
 #include "base.h"
 #include "file_ops.h"
 #include "quick_action.h"
+#include "strings.h"
 #include "task.h"
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
@@ -90,6 +91,48 @@ static wchar_t *wide(const char *text)
     return wide_from_utf8(text, strlen(text));
 }
 
+static Captured copy_folder(const char *source, const char *target)
+{
+    QuickActionRequest request = {0};
+    request.action.is_custom = true;
+    request.action.custom.kind = CUSTOM_ACTION_FOLDER;
+    request.action.custom.folder_mode = TRANSFER_COPY;
+    request.action.custom.folder = wide(target);
+    strlist_add_owned(&request.paths, wide(source));
+    Captured captured = {0};
+    quick_action_execute(&request, on_done, &captured);
+    return captured;
+}
+
+static void test_folder_copy(const char *source, const char *target)
+{
+    char *tree = g_build_filename(source, "project.v1", NULL);
+    char *nested = g_build_filename(tree, "nested", NULL);
+    char *file = g_build_filename(nested, "files.txt", NULL);
+    char *link = g_build_filename(tree, "link", NULL);
+    g_mkdir_with_parents(nested, 0755);
+    write_file(file, "folder copy");
+    check(symlink(file, link) == 0, "创建测试链接失败");
+
+    Captured copied = copy_folder(tree, target);
+    check(copied.succeeded && copied.outputs == 1, "递归复制文件夹失败");
+    char *copied_file = g_build_filename(target, "project.v1", "nested", "files.txt", NULL);
+    char *copied_link = g_build_filename(target, "project.v1", "link", NULL);
+    check(same_text(file, "folder copy") && same_text(copied_file, "folder copy"), "文件夹副本内容不正确");
+    check(!g_file_test(copied_link, G_FILE_TEST_IS_SYMLINK), "复制文件夹时不应复制内部链接");
+    free(copied.message);
+
+    Captured excluded = copy_folder(tree, nested);
+    check(!excluded.succeeded && excluded.outputs == 0, "不应将文件夹复制到自身子目录");
+    free(excluded.message);
+    g_free(copied_file);
+    g_free(copied_link);
+    g_free(link);
+    g_free(file);
+    g_free(nested);
+    g_free(tree);
+}
+
 int main(void)
 {
     char *source = g_dir_make_tmp("dropshelf-qa-src-XXXXXX", NULL);
@@ -99,7 +142,14 @@ int main(void)
     check(source && target && other_source && other_target, "无法创建临时文件夹");
     if (!source || !target || !other_source || !other_target) return 1;
 
-    // ── 移动到已有同名文件的文件夹 ──
+    /* 还没选程序的“用程序打开”用类型名当名称 */
+    QuickAction open_with = { .type = QUICK_ACTION_CUSTOM, .is_custom = true };
+    open_with.custom.kind = CUSTOM_ACTION_OPEN_WITH;
+    wchar_t *label = quick_action_label(&open_with);
+    check(label && wcscmp(label, S(STR_KindOpenWith)) == 0, "没选程序时名称不是“用程序打开”");
+    free(label);
+
+    /* 移动到已有同名文件的文件夹 */
     char *file = g_build_filename(source, "a.txt", NULL);
     char *existing = g_build_filename(target, "a.txt", NULL);
     write_file(file, "new");
@@ -123,7 +173,7 @@ int main(void)
     check(same_text(renamed, "new"), "移动后的文件不在新名字下");
     free(moved.message);
 
-    // ── 已经在目标文件夹里的项目不再移动 ──
+    /* 已经在目标文件夹里的项目不再移动 */
     StrList already = {0};
     wchar_t *wide_renamed = wide(renamed);
     strlist_add(&already, wide_renamed);
@@ -137,7 +187,7 @@ int main(void)
     check(skipped.succeeded && skipped.outputs == 0 && skipped.moves == 0, "已在文件夹里的项目被重复移动了");
     free(skipped.message);
 
-    // ── 自定义操作：复制到文件夹 ──
+    /* 自定义操作：复制到文件夹 */
     char *copy_source = g_build_filename(other_source, "b.txt", NULL);
     write_file(copy_source, "copy");
     wchar_t *wide_copy_source = wide(copy_source);
@@ -159,7 +209,9 @@ int main(void)
     check(same_text(copied_file, "copy"), "复制出来的文件内容不对");
     free(copied.message);
 
-    // ── 自定义操作：压缩图片 ──
+    test_folder_copy(source, target);
+
+    /* 自定义操作：压缩图片 */
     char *photo = g_build_filename(other_source, "photo.png", NULL);
     GdkPixbuf *noise = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8, 200, 200);
     check(noise != NULL, "无法生成测试图片");
@@ -200,7 +252,7 @@ int main(void)
     free(wide_photo);
     free(photo);
 
-    // ── 有后台线程池时，结果回到主循环里 ──
+    /* 有后台线程池时，结果回到主循环里 */
     task_initialize();
     char *async_file = g_build_filename(other_source, "async.txt", NULL);
     write_file(async_file, "async");
