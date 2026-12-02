@@ -330,8 +330,21 @@ void settings_free(AppSettings *settings)
     free(settings->accent_color);
     free(settings->language_pack);
     free(settings->hotkey);
+    free(settings->proxy);
     free(settings->legacy_actions);
     memset(settings, 0, sizeof(*settings));
+}
+
+void settings_set_proxy(AppSettings *settings, const wchar_t *text)
+{
+    free(settings->proxy);
+    wchar_t *trimmed = wcs_trim_dup(text ? text : L"");
+    if (trimmed && *trimmed) settings->proxy = trimmed;
+    else
+    {
+        free(trimmed);
+        settings->proxy = NULL;
+    }
 }
 
 void settings_clone(AppSettings *target, const AppSettings *source)
@@ -346,6 +359,7 @@ void settings_clone(AppSettings *target, const AppSettings *source)
     target->accent_color = wcs_dup(source->accent_color);
     target->language_pack = wcs_dup(source->language_pack);
     target->hotkey = wcs_dup(source->hotkey);
+    target->proxy = wcs_dup(source->proxy);
     target->legacy_actions = NULL;
     if (source->legacy_action_count > 0)
     {
@@ -448,6 +462,15 @@ void settings_normalize(AppSettings *settings)
     else
     {
         trim_in_place(&settings->language_pack);
+    }
+    if (wcs_is_blank(settings->proxy))
+    {
+        free(settings->proxy);
+        settings->proxy = NULL;
+    }
+    else
+    {
+        trim_in_place(&settings->proxy);
     }
 
     if (!enum_is_defined(&trigger_table, settings->auto_open_trigger))
@@ -693,6 +716,7 @@ bool settings_parse(const wchar_t *json, AppSettings *settings)
         else if (wcscmp(key, L"Look") == 0) ok = read_enum(value, &look_table, &settings->look);
         else if (wcscmp(key, L"Language") == 0) ok = read_enum(value, &language_table, &settings->language);
         else if (wcscmp(key, L"LanguagePack") == 0) ok = read_string(value, &settings->language_pack);
+        else if (wcscmp(key, L"Proxy") == 0) ok = read_string(value, &settings->proxy);
         else if (wcscmp(key, L"StartWithWindows") == 0) ok = read_bool(value, &settings->start_with_windows);
         else if (wcscmp(key, L"QuickShelfSize") == 0)
             ok = read_enum(value, &size_table, &settings->quick_shelf_size);
@@ -769,6 +793,7 @@ wchar_t *settings_serialize(const AppSettings *settings)
     write_enum(&writer, L"Look", &look_table, settings->look);
     write_enum(&writer, L"Language", &language_table, settings->language);
     json_write_string(&writer, L"LanguagePack", settings->language_pack);
+    json_write_string(&writer, L"Proxy", settings->proxy);
     json_write_bool(&writer, L"StartWithWindows", settings->start_with_windows);
     write_enum(&writer, L"QuickShelfSize", &size_table, settings->quick_shelf_size);
     write_enum(&writer, L"DragOutMode", &transfer_table, settings->drag_out_mode);

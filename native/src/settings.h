@@ -145,6 +145,9 @@ typedef struct AppSettings
     bool watch_separate_shelves;    // 每个新文件单独探出一个角、点开成一个置物架；关闭时角缩回前来的新文件合在一个角里
     int performance_mode;
     wchar_t *hotkey;
+    // 下载网页图片、检查更新时用的代理，交给 libcurl 解析（http://、https://、socks5://、socks5h://，不写协议按 http 处理）；
+    // NULL 时跟随环境变量或直连。
+    wchar_t *proxy;
     bool has_completed_first_run;
     bool show_getting_started;      // 概览页的“快速上手”被关闭后不再显示
     bool has_asked_folder_watch;    // 问过要不要观察文件夹（第一次运行的引导里，或升级后单独问一次）
@@ -165,6 +168,8 @@ typedef struct AppSettings
 void settings_init(AppSettings *settings);              // 全部取默认值（还没有整理）
 void settings_free(AppSettings *settings);
 void settings_clone(AppSettings *target, const AppSettings *source);
+// 设置下载代理：去掉首尾空白，空串按“不设代理”存成 NULL。
+void settings_set_proxy(AppSettings *settings, const wchar_t *text);
 
 // 把读到的设置整理成有效的：迁移旧版本、去掉无效的取值、补齐缺少的内容。
 void settings_normalize(AppSettings *settings);

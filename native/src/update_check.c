@@ -1,4 +1,5 @@
 #include "update_check.h"
+#include "app.h"
 #include "json.h"
 #include "log.h"
 #include "task.h"
@@ -116,12 +117,14 @@ typedef struct Check
     UpdateInfo info;
     void (*done)(const UpdateInfo *info, void *context);
     void *context;
+    wchar_t *proxy;                 // 设置里的下载代理；NULL 时跟随环境变量
 } Check;
 
 #ifdef _WIN32
 
-static char *download(long *status)
+static char *download(const wchar_t *proxy, long *status)
 {
+    (void)proxy;
     *status = 0;
     WStr agent = {0};
     wstr_appendf(&agent, L"DropShelf/%ls", DROPSHELF_VERSION);
@@ -189,7 +192,7 @@ static size_t curl_received(char *part, size_t size, size_t count, void *data)
     return bytes;
 }
 
-static char *download(long *status)
+static char *download(const wchar_t *proxy, long *status)
 {
     *status = 0;
     CURL *curl = curl_easy_init();
@@ -199,8 +202,10 @@ static char *download(long *status)
     wstr_appendf(&agent, L"DropShelf/%ls", DROPSHELF_VERSION);
     char *narrow_agent = utf8_from_wide(agent.data, NULL);
     wstr_free(&agent);
+    char *narrow_proxy = proxy ? utf8_from_wide(proxy, NULL) : NULL;
     struct curl_slist *headers = curl_slist_append(NULL, "Accept: application/vnd.github+json");
     curl_easy_setopt(curl, CURLOPT_URL, "https://api.github.com/repos/wangmingkun148/dropshelf/releases?per_page=30");
+    if (narrow_proxy && *narrow_proxy) curl_easy_setopt(curl, CURLOPT_PROXY, narrow_proxy);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, narrow_agent ? narrow_agent : "DropShelf");
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
     // 只连本项目用的地址，不接受内容里给出的其他跳转。
@@ -216,6 +221,7 @@ static char *download(long *status)
     *status = code;
     curl_slist_free_all(headers);
     if (narrow_agent) free(narrow_agent);
+    if (narrow_proxy) free(narrow_proxy);
     curl_easy_cleanup(curl);
     if (result != CURLE_OK)
     {
@@ -231,7 +237,7 @@ static void check_work(void *data)
 {
     Check *check = data;
     long status = 0;
-    char *body = download(&status);
+    char *body = download(check->proxy, &status);
     if (!body || status != 200)
     {
         log_error(L"检查更新失败\r\nHTTP %lu", (unsigned long)status);
@@ -253,6 +259,7 @@ static void check_done(void *data)
     Check *check = data;
     check->done(&check->info, check->context);
     free(check->info.url);
+    free(check->proxy);
     free(check);
 }
 
@@ -261,5 +268,7 @@ void update_check_start(void (*done)(const UpdateInfo *info, void *context), voi
     Check *check = xcalloc(1, sizeof(Check));
     check->done = done;
     check->context = context;
+    const AppSettings *settings = app_settings();
+    check->proxy = settings ? wcs_dup(settings->proxy) : NULL;
     task_run(check_work, check_done, check);
 }

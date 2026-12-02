@@ -18,6 +18,7 @@
 #include <string.h>
 
 #define SENSITIVITY_SAVE_DELAY 250
+#define PROXY_SAVE_DELAY 400
 
 static struct
 {
@@ -32,6 +33,9 @@ static struct
     UiElement *shelf_size, *drag_out_mode, *mixed_drag, *close_when_empty;
     UiElement *history_description, *clear_history;
     UiElement *layout, *layout_description;
+    UiElement *proxy;
+    wchar_t *pending_proxy;
+    unsigned proxy_generation;
     UiElement *look;
     UiElement *theme_tiles[3];
     UiElement *swatches;
@@ -171,6 +175,35 @@ static int current_sensitivity(void)
 }
 
 static void change_sensitivity(AppSettings *settings, void *context) { settings->shake_sensitivity = *(int *)context; }
+
+static void change_proxy(AppSettings *settings, void *context)
+{
+    settings_set_proxy(settings, (const wchar_t *)context);
+}
+
+static void save_proxy(void)
+{
+    if (!pages.pending_proxy) return;
+    wchar_t *text = pages.pending_proxy;
+    pages.pending_proxy = NULL;
+    app_update_settings(change_proxy, text);
+    free(text);
+}
+
+static void on_proxy_timer(void *data)
+{
+    // 输入停下 0.4 秒后才保存，不会每敲一个字就写一次设置文件。
+    if ((unsigned)(uintptr_t)data == pages.proxy_generation) save_proxy();
+}
+
+static void on_proxy(const wchar_t *text, void *context)
+{
+    (void)context;
+    free(pages.pending_proxy);
+    pages.pending_proxy = wcs_dup(text ? text : L"");
+    pages.proxy_generation++;
+    task_delay(PROXY_SAVE_DELAY, on_proxy_timer, (void *)(uintptr_t)pages.proxy_generation);
+}
 
 static void save_sensitivity(void)
 {
@@ -680,6 +713,11 @@ static void build_general_page(void)
     const StringId modes[3] = { STR_PerformanceAuto, STR_PerformanceOff, STR_PerformanceOn };
     pages.performance = segmented(modes, 3, settings->performance_mode, on_performance);
     add_card(content, GLYPH_LIGHTNING, UI_STR(STR_LowPerformanceMode), UI_STR(STR_PerformanceDescriptionAuto), pages.performance, &pages.performance_description);
+    pages.proxy = ui_textbox(settings->proxy ? settings->proxy : L"", UI_STR(STR_ProxyPlaceholder), 256, on_proxy, NULL, NULL);
+    // 输入框默认想占满整行，放在横向的设置卡片里会压到图标和文字上，这里给个固定宽度。
+    pages.proxy->width = 240;
+    pages.proxy->cross = UI_CROSS_CENTER;
+    add_card(content, GLYPH_SWAP, UI_STR(STR_ProxyHeader), UI_STR(STR_ProxyDescription), pages.proxy, NULL);
     add_card(content, GLYPH_HELP, UI_STR(STR_Tutorial), UI_STR(STR_TutorialDescription), wide_button(STR_ViewTutorial, on_view_tutorial), NULL);
 }
 
