@@ -73,7 +73,6 @@ static struct
     RECT batch_rect;
     int batch_target_x, batch_target_y, batch_target_width, batch_target_height;
     int batch_point_x, batch_point_y;
-    uint32_t batch_time;
     // 光标底下停在哪；两次轮询之间不做别的。
     int dwell_pid;
     gint64 dwell_since;
@@ -706,7 +705,7 @@ static void source_send_position(void)
     uint32_t data[5];
     memset(data, 0, sizeof data);
     data[0] = source.window;
-    // 根坐标按 16 位打包；负坐标（多屏在左/上时会出现）只取低 16 位。
+    // 两个 16 位有符号坐标拼成一个 32 位数；x 也要截断，副屏在左边时根坐标是负的。
     data[2] = (((uint32_t)root_x & 0xffff) << 16) | ((uint32_t)root_y & 0xffff);
     data[3] = source.time;
     data[4] = source.proposed;
@@ -783,7 +782,6 @@ static void source_finish(bool dropped)
         source.batch_target_y = source.target_y;
         source.batch_target_width = source.target_width;
         source.batch_target_height = source.target_height;
-        source.batch_time = source.time;
         source.batch_point_x = source.point_x;
         source.batch_point_y = source.point_y;
         if (!batching)
@@ -871,7 +869,8 @@ static gboolean source_batch_start(gpointer data)
     source.point_x = source.batch_point_x;
     source.point_y = source.batch_point_y;
     source.have_point = false;
-    source.time = source.batch_time;
+    // 上一批的时间早于这次重新拿 selection 的时间，接收方按它取数据会被拒；先用 0，真实时间由 source_request_time 补上。
+    source.time = XCB_CURRENT_TIME;
     source.entered = 0;
     source.waiting_finish = false;
     source.accepted = false;
@@ -1427,7 +1426,6 @@ bool xdnd_source_handle_property_delete(xcb_property_notify_event_t *event)
 
 bool xdnd_source_handle_time_probe(xcb_property_notify_event_t *event)
 {
-    // 服务器时间到了（source_request_time 的回复）：后面发的 XdndPosition / XdndDrop 用它。
     if (!source.window || event->window != source.window || event->atom != xdnd_bridge.atoms.time_probe) return false;
     if (event->time != XCB_CURRENT_TIME)
     {

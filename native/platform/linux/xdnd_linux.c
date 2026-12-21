@@ -679,7 +679,7 @@ static void handle_selection_notify(xcb_selection_notify_event_t *event)
 
 static void handle_property_notify(xcb_property_notify_event_t *event)
 {
-    // 我们自己窗口上的时间探针：服务器时间回来了，拖动源后面发消息就用它。
+    // 服务器时间到了（source_request_time 的回复）：后面发的 XdndPosition / XdndDrop 用它。
     if (xdnd_source_handle_time_probe(event)) return;
     // 我们当拖动源、分段送数据：对方把属性删掉了，就该接着写下一段。
     if (event->state == XCB_PROPERTY_DELETE)

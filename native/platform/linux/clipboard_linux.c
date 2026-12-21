@@ -30,6 +30,9 @@ bool clipboard_set_text(const wchar_t *text)
     return true;
 }
 
+// 剪贴板源不回应时最多等这么久，不能让界面一直卡在嵌套主循环里。
+#define CLIPBOARD_READ_TIMEOUT_MILLISECONDS 1500
+
 typedef struct TextRead
 {
     GMainLoop *loop;
@@ -46,7 +49,7 @@ static void text_ready(GObject *source, GAsyncResult *result, gpointer data)
     char *text = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(source), result, NULL);
     if (read->abandoned)
     {
-        // 界面这边已经等超时走了，TextRead 交给回调释放。
+        // 调用方已经等超时走了，TextRead 交给回调释放。
         g_free(text);
         g_object_unref(read->cancel);
         g_free(read);
@@ -72,8 +75,6 @@ wchar_t *clipboard_get_text(void)
 {
     GdkClipboard *clipboard = system_clipboard();
     if (!clipboard) return NULL;
-    // 剪贴板源可能卡住不回应，不能无期限地跑嵌套主循环把界面冻住。
-    // 超时后让异步读取自己结束；回调晚到时只释放自己，不再碰已经返回的调用方。
     TextRead *read = g_new0(TextRead, 1);
     read->loop = g_main_loop_new(NULL, FALSE);
     read->cancel = g_cancellable_new();
